@@ -1,6 +1,7 @@
 package crypto
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/ProtonMail/gopenpgp/v3/crypto"
@@ -8,9 +9,12 @@ import (
 )
 
 // KeyLocked reports false for unreadable keys; the subsequent operation surfaces
-// the real error.
+// the real error. GnuPG does not tell, so its keys count as locked.
 func KeyLocked(ks *keystore.Store, fingerprint string) bool {
 	armored, err := ks.GetArmored(fingerprint)
+	if errors.Is(err, keystore.ErrManagedByGnuPG) {
+		return true
+	}
 	if err != nil {
 		return false
 	}
@@ -23,13 +27,9 @@ func KeyLocked(ks *keystore.Store, fingerprint string) bool {
 }
 
 func unlockedPrivateKey(ks *keystore.Store, fingerprint, passphrase string) (*crypto.Key, error) {
-	armored, err := ks.GetArmored(fingerprint)
+	key, err := ks.PrivateKey(fingerprint, passphrase)
 	if err != nil {
 		return nil, err
-	}
-	key, err := crypto.NewKeyFromArmored(armored)
-	if err != nil {
-		return nil, fmt.Errorf("crypto: parse private key: %w", err)
 	}
 	locked, err := key.IsLocked()
 	if err != nil {

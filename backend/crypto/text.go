@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/ProtonMail/go-crypto/openpgp/armor"
 	"github.com/ProtonMail/go-crypto/openpgp/packet"
+	openpgp "github.com/ProtonMail/go-crypto/openpgp/v2"
 	"github.com/ProtonMail/gopenpgp/v3/crypto"
 	"github.com/ProtonMail/gopenpgp/v3/profile"
 	"github.com/developaaah/pgp-manager/backend/keystore"
@@ -118,36 +121,22 @@ func matchByKeyIDs(ks *keystore.Store, keyIDs []uint64) string {
 	if len(keyIDs) == 0 {
 		return ""
 	}
-	keys, err := ks.List()
+	keys, err := ks.Keys()
 	if err != nil {
+		slog.Error("find decryption key failed", "error", err)
 		return ""
 	}
-	for _, ki := range keys {
-		if !ki.IsPrivate {
-			continue
-		}
-		arm, err := ks.GetArmored(ki.Fingerprint)
-		if err != nil {
-			continue
-		}
-		key, err := crypto.NewKeyFromArmored(arm)
-		if err != nil {
-			continue
-		}
-		entity := key.GetEntity()
-		if entity == nil {
-			continue
-		}
-		for _, keyID := range keyIDs {
-			if entity.PrimaryKey.KeyId == keyID {
-				return ki.Fingerprint
-			}
-			for _, sub := range entity.Subkeys {
-				if sub.PublicKey.KeyId == keyID {
-					return ki.Fingerprint
-				}
-			}
+	for _, key := range keys {
+		if key.Info.IsPrivate && hasAnyKeyID(key.Public.GetEntity(), keyIDs) {
+			return key.Info.Fingerprint
 		}
 	}
 	return ""
+}
+
+func hasAnyKeyID(entity *openpgp.Entity, keyIDs []uint64) bool {
+	return slices.Contains(keyIDs, entity.PrimaryKey.KeyId) ||
+		slices.ContainsFunc(entity.Subkeys, func(subkey openpgp.Subkey) bool {
+			return slices.Contains(keyIDs, subkey.PublicKey.KeyId)
+		})
 }

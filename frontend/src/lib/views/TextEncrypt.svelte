@@ -240,7 +240,6 @@
 
   function onImportClose() {
     showImportModal = false
-    clearAll()
   }
 </script>
 

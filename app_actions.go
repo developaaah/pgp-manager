@@ -3,7 +3,6 @@ package main
 import (
 	"cmp"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -14,7 +13,6 @@ import (
 	"time"
 
 	bcrypto "github.com/developaaah/pgp-manager/backend/crypto"
-	"github.com/developaaah/pgp-manager/backend/keystore"
 	"github.com/developaaah/pgp-manager/backend/model"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -72,9 +70,9 @@ func (a *App) handleActionRequest(rawURL string) {
 		if err != nil {
 			slog.Debug("context action: no key in URL, using clipboard", "error", err)
 		}
-		go a.importKeyAction(text)
+		go a.runTextAction(action, text)
 	case "decrypt-clipboard":
-		go a.decryptToWindow("")
+		go a.handleTrayAction(action)
 	case "decrypt-text", "encrypt-text", "sign-text", "verify-text":
 		text, err := textFromParams(params)
 		if err != nil {
@@ -134,7 +132,7 @@ func (a *App) handleTrayAction(action string) {
 	case action == "quit":
 		a.quit()
 		return
-	case action == "open", a.store == nil: // first-run setup not completed yet
+	case action == "open", a.store.Load() == nil: // first-run setup not completed yet
 		a.showMainWindow()
 		return
 	}
@@ -160,7 +158,7 @@ func (a *App) runClipboardAction(action string) {
 }
 
 func (a *App) runTextAction(action, text string) {
-	if a.store == nil { // first-run setup not completed yet
+	if a.store.Load() == nil { // first-run setup not completed yet
 		a.showMainWindow()
 		return
 	}
@@ -181,7 +179,7 @@ func (a *App) runTextAction(action, text string) {
 }
 
 func (a *App) runFileAction(action string, paths []string) {
-	if a.store == nil { // first-run setup not completed yet
+	if a.store.Load() == nil { // first-run setup not completed yet
 		a.showMainWindow()
 		return
 	}
@@ -235,7 +233,7 @@ func (a *App) runSingleFileAction(action, path string) {
 }
 
 func (a *App) decryptFileAction(path string) {
-	fp := bcrypto.FindDecryptionKeyFromFile(a.store, path)
+	fp := bcrypto.FindDecryptionKeyFromFile(a.store.Load(), path)
 	passphrase := ""
 	if fp != "" {
 		var ok bool
@@ -244,7 +242,7 @@ func (a *App) decryptFileAction(path string) {
 			return
 		}
 	}
-	r := bcrypto.DecryptFile(a.store, path, fp, passphrase)
+	r := bcrypto.DecryptFile(a.store.Load(), path, fp, passphrase)
 	if r.Error != "" {
 		a.emitActionResult(model.ActionResult{Action: "decrypt-file", Error: r.Error})
 		return
@@ -264,7 +262,7 @@ func (a *App) signFileAction(path string) {
 	if !ok {
 		return
 	}
-	r := bcrypto.SignFile(a.store, path, path+".asc", fp, passphrase)
+	r := bcrypto.SignFile(a.store.Load(), path, path+".asc", fp, passphrase)
 	if r.Error != "" {
 		a.emitActionResult(model.ActionResult{Action: "sign-file", Error: r.Error})
 		return
@@ -275,7 +273,7 @@ func (a *App) signFileAction(path string) {
 }
 
 func (a *App) verifyFileAction(path string) {
-	r := bcrypto.VerifyFile(a.store, path)
+	r := bcrypto.VerifyFile(a.store.Load(), path)
 	switch {
 	case r.Error != "":
 		a.notify("Verification failed", r.Error)
@@ -286,39 +284,24 @@ func (a *App) verifyFileAction(path string) {
 	}
 }
 
+// importKeyAction only opens the import dialog: any website can trigger this
+// action through a pgp-manager:// link, so the user has to confirm the key.
 func (a *App) importKeyAction(text string) {
 	if strings.TrimSpace(text) == "" {
 		text = a.clipboardText()
 	}
-	if !strings.Contains(text, "BEGIN PGP PUBLIC KEY BLOCK") &&
-		!strings.Contains(text, "BEGIN PGP PRIVATE KEY BLOCK") {
+	if !strings.Contains(text, publicKeyHeader) && !strings.Contains(text, privateKeyHeader) {
 		a.emitActionResult(model.ActionResult{Action: "import-key", Error: "No PGP key block found in the selection or clipboard"})
 		return
 	}
-
-	fps, err := a.store.ImportAll(text)
-	if err != nil && !errors.Is(err, keystore.ErrAlreadyExists) {
-		slog.Warn("import-key: import failed", "error", err)
-		a.emitActionResult(model.ActionResult{Action: "import-key", Error: err.Error()})
-		return
-	}
-
-	fp := ""
-	if len(fps) > 0 {
-		fp = fps[0]
-	}
-	a.whenFrontendReady(func() {
-		runtime.EventsEmit(a.ctx, "notification:imported", fp)
-		runtime.EventsEmit(a.ctx, "refresh-keys")
-		a.showMainWindow()
-	})
+	a.importRequest(text)
 }
 
-func (a *App) decryptToWindow(armored string) {
-	if strings.TrimSpace(armored) == "" {
-		armored = a.clipboardText()
-	}
-	a.decryptTextRequest(armored)
+func (a *App) importRequest(armored string) {
+	a.whenFrontendReady(func() {
+		a.showMainWindow()
+		runtime.EventsEmit(a.ctx, "import-requested", armored)
+	})
 }
 
 func (a *App) decryptTextRequest(text string) {
@@ -362,7 +345,7 @@ func (a *App) encryptFilesRequest(paths []string) {
 }
 
 func (a *App) verifyTextAction(text string) {
-	r := bcrypto.VerifyText(a.store, text)
+	r := bcrypto.VerifyText(a.store.Load(), text)
 	switch {
 	case r.Error != "":
 		a.notify("Verification failed", r.Error)

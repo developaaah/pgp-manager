@@ -22,26 +22,28 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
-const defaultPassphraseTTL = 15 * time.Minute
-
 type App struct {
 	ctx       context.Context
 	cancel    context.CancelFunc
-	cfg       *config.Config
-	store     *keystore.Store
 	cache     *cache.PassphraseCache
 	pgpHandle *crypto.PGPHandle
 	notifier  notification.Notifier
 
-	needsSetup bool
+	// The stored config is never modified in place, see updateConfig.
+	cfg      atomic.Pointer[config.Config]
+	configMu sync.Mutex
 
-	quitting bool
+	// store is nil until the first-run setup is completed.
+	store atomic.Pointer[keystore.Store]
+
+	needsSetup atomic.Bool
+	quitting   atomic.Bool
 
 	// clipSuppress is our own clipboard output, which the monitor must ignore.
 	clipMu       sync.Mutex
 	clipSuppress string
 
-	availableUpdate string
+	availableUpdate atomic.Value
 
 	encryptBatchMu    sync.Mutex
 	encryptBatch      []string
@@ -78,13 +80,14 @@ func NewApp() *App {
 	app := &App{
 		ctx:               ctx,
 		cancel:            cancel,
-		cfg:               cfg,
-		needsSetup:        needsSetup,
 		cache:             cache.NewPassphraseCache(ctx, passphraseTTL(cfg)),
 		pgpHandle:         crypto.PGPWithProfile(profile.RFC4880()),
 		frontendReady:     make(chan struct{}),
 		passphraseWaiters: make(map[int]chan passphraseReply),
 	}
+	app.cfg.Store(cfg)
+	app.needsSetup.Store(needsSetup)
+	app.availableUpdate.Store("")
 	// Must match the StartHidden option in main.go.
 	app.windowVisible = !cfg.StartInTray || needsSetup
 
@@ -93,7 +96,7 @@ func NewApp() *App {
 		if err != nil {
 			panic(err)
 		}
-		app.store = store
+		app.store.Store(store)
 	}
 
 	app.notifier = notification.New()
@@ -102,9 +105,6 @@ func NewApp() *App {
 }
 
 func passphraseTTL(cfg *config.Config) time.Duration {
-	if cfg.PassphraseCacheTTLMinutes == 0 {
-		return defaultPassphraseTTL
-	}
 	return time.Duration(cfg.PassphraseCacheTTLMinutes) * time.Minute
 }
 
@@ -131,11 +131,14 @@ func (a *App) startup(ctx context.Context) {
 			slog.Debug("notification permission request failed", "error", err)
 		}
 	}()
-	if a.windowVisible {
+	a.windowMu.Lock()
+	windowVisible := a.windowVisible
+	a.windowMu.Unlock()
+	if windowVisible {
 		go a.checkForUpdate()
 	}
 	registerServices(a)
-	if !a.needsSetup {
+	if !a.needsSetup.Load() {
 		go a.watchClipboard(ctx)
 	}
 }
@@ -146,10 +149,10 @@ func (a *App) shutdown(ctx context.Context) {
 }
 
 func (a *App) beforeClose(ctx context.Context) bool {
-	if a.quitting {
+	if a.quitting.Load() {
 		return false
 	}
-	if a.cfg.StartInTray {
+	if a.cfg.Load().StartInTray {
 		a.markWindowHidden()
 		runtime.WindowHide(ctx)
 		return true // prevent termination
@@ -158,7 +161,7 @@ func (a *App) beforeClose(ctx context.Context) bool {
 }
 
 func (a *App) quit() {
-	a.quitting = true
+	a.quitting.Store(true)
 	runtime.Quit(a.ctx)
 }
 
@@ -176,7 +179,7 @@ func (a *App) checkForUpdate() {
 	if release == "" {
 		return
 	}
-	a.availableUpdate = release
+	a.availableUpdate.Store(release)
 	a.whenFrontendReady(func() {
 		runtime.EventsEmit(a.ctx, "update:available", release)
 	})
@@ -208,5 +211,5 @@ func (a *App) AppVersion() string {
 }
 
 func (a *App) GetAvailableUpdate() string {
-	return a.availableUpdate
+	return a.availableUpdate.Load().(string)
 }

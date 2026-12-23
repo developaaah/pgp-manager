@@ -6,14 +6,13 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/developaaah/pgp-manager/backend/cache"
 	"github.com/developaaah/pgp-manager/backend/config"
 	"github.com/developaaah/pgp-manager/backend/keystore"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 func (a *App) NeedsSetup() bool {
-	return a.needsSetup
+	return a.needsSetup.Load()
 }
 
 func (a *App) DefaultConfigDir() (string, error) {
@@ -23,23 +22,23 @@ func (a *App) DefaultConfigDir() (string, error) {
 // ConfirmSetup persists only the default directory permanently. With any other
 // directory the setup modal asks again on every start.
 func (a *App) ConfirmSetup(dir string) error {
-	if !a.needsSetup {
+	a.configMu.Lock()
+	defer a.configMu.Unlock()
+	if !a.needsSetup.Load() {
 		return nil
 	}
 	cfg, err := a.initConfig(strings.TrimSpace(dir))
 	if err != nil {
 		return err
 	}
-	a.cfg = cfg
-
-	store, err := keystore.New(a.cfg)
+	store, err := keystore.New(cfg)
 	if err != nil {
 		return err
 	}
-	a.store = store
-
-	a.cache = cache.NewPassphraseCache(a.ctx, passphraseTTL(a.cfg))
-	a.needsSetup = false
+	a.cfg.Store(cfg)
+	a.store.Store(store)
+	a.cache.SetTTL(passphraseTTL(cfg))
+	a.needsSetup.Store(false)
 	go a.watchClipboard(a.ctx)
 	runtime.EventsEmit(a.ctx, "refresh-keys")
 	return nil
@@ -57,8 +56,9 @@ func (a *App) initConfig(dir string) (*config.Config, error) {
 		if err != nil {
 			return nil, err
 		}
-		a.cfg.SetConfigPath(path)
-		return a.cfg, a.cfg.Save()
+		cfg := *a.cfg.Load()
+		cfg.SetConfigPath(path)
+		return &cfg, cfg.Save()
 	}
 
 	cfg, err := config.Load(filepath.Join(dir, "config.toml"))

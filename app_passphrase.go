@@ -71,7 +71,7 @@ func (a *App) passphraseFor(fp string) (passphrase string, ok bool) {
 	if pp := a.cache.Get(fp); pp != "" {
 		return pp, true
 	}
-	if !bcrypto.KeyLocked(a.store, fp) {
+	if !bcrypto.KeyLocked(a.store.Load(), fp) {
 		return "", true
 	}
 	return a.requestPassphrase(a.keyLabel(fp))

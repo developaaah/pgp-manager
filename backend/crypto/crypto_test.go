@@ -9,6 +9,7 @@ import (
 	"github.com/ProtonMail/gopenpgp/v3/crypto"
 	"github.com/ProtonMail/gopenpgp/v3/profile"
 	"github.com/developaaah/pgp-manager/backend/config"
+	"github.com/developaaah/pgp-manager/backend/gnupg/gnupgtest"
 	"github.com/developaaah/pgp-manager/backend/keystore"
 )
 
@@ -140,4 +141,143 @@ func signInline(t *testing.T, store *keystore.Store, fingerprint string) string 
 		t.Fatal(err)
 	}
 	return string(signed)
+}
+
+func TestDecryptFileKeepsExistingFiles(t *testing.T) {
+	store, fingerprint := newStoreWithKey(t)
+	inputPath := filepath.Join(t.TempDir(), "note.txt")
+	writeTestFile(t, inputPath, "encrypted version")
+	encrypted := EncryptFile(store, inputPath, []string{fingerprint}, "")
+	writeTestFile(t, inputPath, "edited later")
+
+	for _, name := range []string{"note (1).txt", "note (2).txt"} {
+		decrypted := DecryptFile(store, encrypted.OutputPath, fingerprint, testPassphrase)
+		if want := filepath.Join(filepath.Dir(inputPath), name); decrypted.Error != "" || decrypted.OutputPath != want {
+			t.Fatalf("decrypted = %+v, want %s", decrypted, want)
+		}
+		if got := readTestFile(t, decrypted.OutputPath); got != "encrypted version" {
+			t.Errorf("decrypted content = %q", got)
+		}
+	}
+	if got := readTestFile(t, inputPath); got != "edited later" {
+		t.Errorf("existing file was changed to %q", got)
+	}
+}
+
+func TestSignFileUsesDetachedSignatureForBinaryFiles(t *testing.T) {
+	store, fingerprint := newStoreWithKey(t)
+	inputPath := filepath.Join(t.TempDir(), "image.png")
+	writeTestFile(t, inputPath, "\x89PNG\xff\xfe\x00")
+
+	signed := SignFile(store, inputPath, "", fingerprint, testPassphrase)
+	if signed.Error != "" || signed.OutputPath != inputPath+".asc" {
+		t.Fatalf("signed = %+v", signed)
+	}
+	if !strings.HasPrefix(signed.Armored, "-----BEGIN PGP SIGNATURE-----") {
+		t.Errorf("signature = %q", signed.Armored)
+	}
+	if result := VerifyFile(store, signed.OutputPath); !result.Valid || result.SignedBy != fingerprint {
+		t.Errorf("untouched file = %+v", result)
+	}
+	writeTestFile(t, inputPath, "\x89PNG\xff\xfe\x01")
+	if result := VerifyFile(store, signed.OutputPath); result.Valid || result.Error != errInvalidSignature.Error() {
+		t.Errorf("changed file = %+v", result)
+	}
+	if err := os.Remove(inputPath); err != nil {
+		t.Fatal(err)
+	}
+	if result := VerifyFile(store, signed.OutputPath); result.Valid || result.Error == "" {
+		t.Errorf("missing file = %+v", result)
+	}
+}
+
+func TestVerifyTextExplainsFailure(t *testing.T) {
+	store, fingerprint := newStoreWithKey(t)
+	strangerStore, strangerFingerprint := newStoreWithKey(t)
+	signed := SignText(store, "hello", fingerprint, testPassphrase).Armored
+	signedByStranger := SignText(strangerStore, "hello", strangerFingerprint, testPassphrase).Armored
+
+	tests := []struct {
+		name   string
+		signed string
+		want   error
+	}{
+		{name: "tampered text", signed: strings.Replace(signed, "hello", "bye", 1), want: errInvalidSignature},
+		{name: "unknown signer", signed: signedByStranger, want: errUnknownSigner},
+		{name: "no signature", signed: "hello", want: errNoSignature},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if result := VerifyText(store, tt.signed); result.Valid || result.Error != tt.want.Error() {
+				t.Errorf("result = %+v, want %q", result, tt.want)
+			}
+		})
+	}
+}
+
+func TestGnuPGKeysAreUsable(t *testing.T) {
+	alice := generateKey(t, "alice")
+	bob := generateKey(t, "bob")
+	gnupgtest.Install(t, testPassphrase, alice, bob)
+	cfg := config.DefaultConfig()
+	cfg.SetConfigPath(filepath.Join(t.TempDir(), "config.toml"))
+	store, err := keystore.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fingerprint := bob.GetFingerprint()
+
+	if !KeyLocked(store, fingerprint) {
+		t.Error("protected key is reported as unlocked")
+	}
+	encrypted := EncryptText(store, "hello", []string{fingerprint}, "", "")
+	if encrypted.Error != "" {
+		t.Fatal(encrypted.Error)
+	}
+	if got := FindDecryptionKey(store, encrypted.Armored); got != fingerprint {
+		t.Errorf("decryption key = %q, want %q", got, fingerprint)
+	}
+	if r := DecryptText(store, encrypted.Armored, fingerprint, testPassphrase, false); r.Plaintext != "hello" {
+		t.Errorf("decrypted = %+v", r)
+	}
+	if r := DecryptText(store, encrypted.Armored, fingerprint, "wrong", false); r.Error == "" {
+		t.Error("wrong passphrase was accepted")
+	}
+	signed := SignText(store, "hello", fingerprint, testPassphrase)
+	if r := VerifyText(store, signed.Armored); !r.Valid || r.SignedBy != fingerprint {
+		t.Errorf("verified = %+v (signing error %q)", r, signed.Error)
+	}
+}
+
+func generateKey(t *testing.T, name string) *crypto.Key {
+	t.Helper()
+	pgpHandle := crypto.PGPWithProfile(profile.RFC4880())
+	key, err := pgpHandle.KeyGeneration().
+		OverrideProfileAlgorithm(crypto.KeyGenerationCurve25519Legacy).
+		AddUserId(name, name+"@example.org").New().GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err = pgpHandle.LockKey(key, []byte(testPassphrase))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
+func writeTestFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readTestFile(t *testing.T, path string) string {
+	t.Helper()
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(content)
 }

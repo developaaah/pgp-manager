@@ -15,7 +15,7 @@ import (
 )
 
 func (a *App) ListKeys() []model.KeyInfo {
-	keys, err := a.store.List()
+	keys, err := a.store.Load().List()
 	if err != nil {
 		slog.Error("list keys failed", "error", err)
 		return nil
@@ -28,7 +28,7 @@ func (a *App) ListKeys() []model.KeyInfo {
 }
 
 func (a *App) ImportMultipleKeys(armored string) model.MultiImportResult {
-	entries := a.store.ImportMultiple(armored)
+	entries := a.store.Load().ImportMultiple(armored)
 	for _, e := range entries {
 		if e.Error == "" {
 			runtime.EventsEmit(a.ctx, "refresh-keys")
@@ -59,7 +59,7 @@ func (a *App) ImportPrivateKey(armored, passphrase string) error {
 			return fmt.Errorf("wrong passphrase")
 		}
 	}
-	fp, importErr := a.store.Import(armored)
+	fp, importErr := a.store.Load().Import(armored)
 	if importErr != nil && !errors.Is(importErr, keystore.ErrAlreadyExists) {
 		return importErr
 	}
@@ -71,7 +71,7 @@ func (a *App) ImportPrivateKey(armored, passphrase string) error {
 }
 
 func (a *App) PreviewKeys(armored string) []model.KeyInfo {
-	result := a.store.Preview(armored)
+	result := a.store.Load().Preview(armored)
 	if result == nil {
 		return []model.KeyInfo{}
 	}
@@ -79,26 +79,19 @@ func (a *App) PreviewKeys(armored string) []model.KeyInfo {
 }
 
 func (a *App) DeleteKey(fingerprint string) error {
-	return a.store.Delete(fingerprint)
+	return a.store.Load().Delete(fingerprint)
 }
 
 func (a *App) GetPublicKey(fingerprint string) (string, error) {
-	armored, err := a.store.GetArmored(fingerprint)
+	key, err := a.store.Load().PublicKey(fingerprint)
 	if err != nil {
 		return "", err
-	}
-	key, err := crypto.NewKeyFromArmored(armored)
-	if err != nil {
-		return "", err
-	}
-	if !key.IsPrivate() {
-		return armored, nil
 	}
 	return key.GetArmoredPublicKey()
 }
 
 func (a *App) ExportKeyToFile(fingerprint string) error {
-	armored, err := a.store.GetArmored(fingerprint)
+	armored, err := a.store.Load().GetArmored(fingerprint)
 	if err != nil {
 		return err
 	}
@@ -121,7 +114,7 @@ func (a *App) ExportKeyToFile(fingerprint string) error {
 }
 
 func (a *App) GenerateKey(name, email, passphrase, keyType, expiryYears string) error {
-	if err := bcrypto.GenerateKey(a.store, a.pgpHandle, name, email, passphrase, keyType, expiryYears); err != nil {
+	if err := bcrypto.GenerateKey(a.store.Load(), a.pgpHandle, name, email, passphrase, keyType, expiryYears); err != nil {
 		slog.Error("generate key failed", "name", name, "email", email, "error", err)
 		return err
 	}
@@ -130,7 +123,7 @@ func (a *App) GenerateKey(name, email, passphrase, keyType, expiryYears string) 
 }
 
 func (a *App) AddSubkey(primaryFingerprint, subkeyType, expiryYears, passphrase string) error {
-	armored, err := a.store.GetArmored(primaryFingerprint)
+	armored, err := a.store.Load().GetArmored(primaryFingerprint)
 	if err != nil {
 		return fmt.Errorf("add subkey: %w", err)
 	}
@@ -145,7 +138,7 @@ func (a *App) AddSubkey(primaryFingerprint, subkeyType, expiryYears, passphrase 
 		return fmt.Errorf("add subkey: %w", err)
 	}
 
-	if _, err := a.store.Overwrite(newArmored); err != nil {
+	if _, err := a.store.Load().Overwrite(newArmored); err != nil {
 		return fmt.Errorf("add subkey: %w", err)
 	}
 
@@ -154,7 +147,7 @@ func (a *App) AddSubkey(primaryFingerprint, subkeyType, expiryYears, passphrase 
 }
 
 func (a *App) RevokeSubkey(primaryFingerprint, subkeyFingerprint, passphrase string) error {
-	armored, err := a.store.GetArmored(primaryFingerprint)
+	armored, err := a.store.Load().GetArmored(primaryFingerprint)
 	if err != nil {
 		return fmt.Errorf("revoke subkey: %w", err)
 	}
@@ -164,7 +157,7 @@ func (a *App) RevokeSubkey(primaryFingerprint, subkeyFingerprint, passphrase str
 		return fmt.Errorf("revoke subkey: %w", err)
 	}
 
-	if _, err := a.store.Overwrite(newArmored); err != nil {
+	if _, err := a.store.Load().Overwrite(newArmored); err != nil {
 		return fmt.Errorf("revoke subkey: %w", err)
 	}
 
@@ -173,7 +166,7 @@ func (a *App) RevokeSubkey(primaryFingerprint, subkeyFingerprint, passphrase str
 }
 
 func (a *App) keyLabel(fp string) string {
-	keys, err := a.store.List()
+	keys, err := a.store.Load().List()
 	if err != nil {
 		slog.Warn("resolve key label failed", "error", err)
 	}
@@ -195,7 +188,7 @@ func (a *App) keyLabel(fp string) string {
 }
 
 func (a *App) defaultKeyFingerprint() string {
-	keys, err := a.store.List()
+	keys, err := a.store.Load().List()
 	if err != nil {
 		slog.Error("resolve default key failed", "error", err)
 	}

@@ -56,7 +56,7 @@ func registerServices(a *App) {
 	C.pgp_register_services()
 	C.pgp_setup_tray(unsafe.Pointer(&icons.TemplatePNG[0]), C.int(len(icons.TemplatePNG)))
 	C.pgp_window_move_to_active_space()
-	if a.cfg.StartInTray && !a.needsSetup {
+	if a.cfg.Load().StartInTray && !a.needsSetup.Load() {
 		C.pgp_set_dock_icon_visible(0)
 	}
 }
@@ -68,7 +68,7 @@ func trayUpdateClipboard(kind int) {
 // Wails may reset the activation policy during WindowShow.
 func prepareWindowForShow() {
 	C.pgp_window_move_to_active_space()
-	if serviceApp != nil && serviceApp.cfg.StartInTray {
+	if serviceApp != nil && serviceApp.cfg.Load().StartInTray {
 		C.pgp_set_dock_icon_visible(0)
 	}
 }

@@ -6,71 +6,80 @@ import (
 	"time"
 )
 
+const evictInterval = 30 * time.Second
+
 type entry struct {
 	passphrase string
-	expiresAt  time.Time
+	storedAt   time.Time
 }
 
 type PassphraseCache struct {
 	mu      sync.Mutex
-	entries map[string]*entry
+	entries map[string]entry
 	ttl     time.Duration
 }
 
+// NewPassphraseCache caches nothing for a TTL of 0 and forever for a negative one.
 func NewPassphraseCache(ctx context.Context, ttl time.Duration) *PassphraseCache {
 	c := &PassphraseCache{
-		entries: make(map[string]*entry),
+		entries: make(map[string]entry),
 		ttl:     ttl,
 	}
 	go c.evictLoop(ctx)
 	return c
 }
 
+// SetTTL also applies to the passphrases that are already cached.
+func (c *PassphraseCache) SetTTL(ttl time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.ttl = ttl
+	c.evictExpired()
+}
+
 func (c *PassphraseCache) Set(fingerprint, passphrase string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.entries[fingerprint] = &entry{
-		passphrase: passphrase,
-		expiresAt:  time.Now().Add(c.ttl),
+	if c.ttl == 0 {
+		return
 	}
+	c.entries[fingerprint] = entry{passphrase: passphrase, storedAt: time.Now()}
 }
 
 func (c *PassphraseCache) Get(fingerprint string) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	e, ok := c.entries[fingerprint]
-	if !ok {
-		return ""
-	}
-	if time.Now().After(e.expiresAt) {
-		delete(c.entries, fingerprint)
-		return ""
-	}
-	return e.passphrase
+	c.evictExpired()
+	return c.entries[fingerprint].passphrase
 }
 
 func (c *PassphraseCache) Has(fingerprint string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	e, ok := c.entries[fingerprint]
-	if !ok {
-		return false
-	}
-	if time.Now().After(e.expiresAt) {
-		delete(c.entries, fingerprint)
-		return false
-	}
-	return true
+	c.evictExpired()
+	_, ok := c.entries[fingerprint]
+	return ok
 }
 
 func (c *PassphraseCache) Clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.entries = make(map[string]*entry)
+	clear(c.entries)
+}
+
+func (c *PassphraseCache) evictExpired() {
+	if c.ttl < 0 {
+		return
+	}
+	for fingerprint, e := range c.entries {
+		if time.Since(e.storedAt) >= c.ttl {
+			delete(c.entries, fingerprint)
+		}
+	}
 }
 
 func (c *PassphraseCache) evictLoop(ctx context.Context) {
-	ticker := time.NewTicker(30 * time.Second)
+	ticker := time.NewTicker(evictInterval)
 	defer ticker.Stop()
 
 	for {
@@ -79,12 +88,7 @@ func (c *PassphraseCache) evictLoop(ctx context.Context) {
 			return
 		case <-ticker.C:
 			c.mu.Lock()
-			now := time.Now()
-			for fp, e := range c.entries {
-				if now.After(e.expiresAt) {
-					delete(c.entries, fp)
-				}
-			}
+			c.evictExpired()
 			c.mu.Unlock()
 		}
 	}

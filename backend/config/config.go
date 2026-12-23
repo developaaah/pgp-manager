@@ -18,7 +18,7 @@ const (
 
 type Config struct {
 	KeysDir                   string   `toml:"keys_dir"`
-	PassphraseCacheTTLMinutes int      `toml:"passphrase_cache_ttl_minutes"`
+	PassphraseCacheTTLMinutes int      `toml:"passphrase_cache_ttl_minutes"` // 0 = never cache, -1 = until quit
 	Theme                     string   `toml:"theme"`
 	CustomKeyservers          []string `toml:"custom_keyservers"`
 
@@ -115,9 +115,6 @@ func Load(configPath string) (*Config, error) {
 
 func (c *Config) applyFallbacks() {
 	defaults := DefaultConfig()
-	if c.PassphraseCacheTTLMinutes == 0 {
-		c.PassphraseCacheTTLMinutes = defaults.PassphraseCacheTTLMinutes
-	}
 	if c.Theme == "" {
 		c.Theme = defaults.Theme
 	}

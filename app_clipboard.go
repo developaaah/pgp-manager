@@ -137,21 +137,22 @@ func (a *App) watchClipboard(ctx context.Context) {
 }
 
 func (a *App) dispatchClipboard(trimmed string) {
+	cfg := a.cfg.Load()
 	switch {
 	case strings.HasPrefix(trimmed, publicKeyHeader):
-		a.clipboardKeyDetected(trimmed, a.cfg.ClipDetectPublicKeys)
+		a.clipboardKeyDetected(trimmed, cfg.ClipDetectPublicKeys)
 	case strings.HasPrefix(trimmed, privateKeyHeader):
-		a.clipboardKeyDetected(trimmed, a.cfg.ClipDetectPrivateKeys)
+		a.clipboardKeyDetected(trimmed, cfg.ClipDetectPrivateKeys)
 	case strings.HasPrefix(trimmed, signedMessageHeader):
-		if !a.cfg.ClipDetectSignatures {
+		if !cfg.ClipDetectSignatures {
 			return
 		}
 		go a.verifyTextAction(trimmed)
 	case strings.HasPrefix(trimmed, messageHeader):
-		if !a.cfg.ClipDetectMessages {
+		if !cfg.ClipDetectMessages {
 			return
 		}
-		if bcrypto.FindDecryptionKey(a.store, trimmed) == "" {
+		if bcrypto.FindDecryptionKey(a.store.Load(), trimmed) == "" {
 			return
 		}
 		a.decryptTextRequest(trimmed)
@@ -161,17 +162,13 @@ func (a *App) dispatchClipboard(trimmed string) {
 func (a *App) clipboardKeyDetected(armored, mode string) {
 	offerImport := mode == config.ClipKeysAll ||
 		mode == config.ClipKeysUnknown && a.containsUnknownKey(armored)
-	if !offerImport {
-		return
+	if offerImport {
+		a.importRequest(armored)
 	}
-	a.whenFrontendReady(func() {
-		a.showMainWindow()
-		runtime.EventsEmit(a.ctx, "clipboard-key-detected", armored)
-	})
 }
 
 func (a *App) containsUnknownKey(armored string) bool {
-	return slices.ContainsFunc(a.store.Preview(armored), func(key model.KeyInfo) bool {
+	return slices.ContainsFunc(a.store.Load().Preview(armored), func(key model.KeyInfo) bool {
 		return !key.AlreadyExists
 	})
 }

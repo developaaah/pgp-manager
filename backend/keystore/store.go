@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,9 +25,20 @@ import (
 	"github.com/developaaah/pgp-manager/backend/model"
 )
 
-var ErrAlreadyExists = errors.New("key already in keystore")
+var (
+	ErrAlreadyExists       = errors.New("key already in keystore")
+	ErrManagedByGnuPG      = errors.New("key is managed by GnuPG — use gpg to change, export or delete it")
+	ErrFingerprintMismatch = errors.New("the received key does not match the requested one")
+)
 
 const gnupgTimeout = 10 * time.Second
+
+// Key is a listed key. Public never contains secret material, so it is available
+// without a passphrase.
+type Key struct {
+	Info   *model.KeyInfo
+	Public *crypto.Key
+}
 
 type Store struct {
 	dir      string
@@ -37,84 +50,187 @@ func New(cfg *config.Config) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("keystore: %w", err)
 	}
+	defaultDir, err := cfg.Dir()
+	if err != nil {
+		return nil, fmt.Errorf("keystore: %w", err)
+	}
 	return &Store{
 		dir:      dir,
-		useGnupg: cfg.KeysDir == "",
+		useGnupg: filepath.Clean(dir) == filepath.Clean(defaultDir),
 	}, nil
 }
 
 func (s *Store) List() ([]*model.KeyInfo, error) {
+	keys, err := s.Keys()
+	if err != nil {
+		return nil, err
+	}
+	infos := make([]*model.KeyInfo, len(keys))
+	for i, key := range keys {
+		infos[i] = key.Info
+	}
+	return infos, nil
+}
+
+// Keys includes the keys of GnuPG's keyring for the default directory.
+func (s *Store) Keys() ([]Key, error) {
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {
 		return nil, fmt.Errorf("keystore: %w", err)
 	}
 
-	var keys []*model.KeyInfo
+	var keys []Key
 	for _, entry := range entries {
 		if entry.IsDir() || filepath.Ext(entry.Name()) != ".asc" {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(s.dir, entry.Name()))
+		parsed, err := readKeyFile(filepath.Join(s.dir, entry.Name()))
 		if err != nil {
 			slog.Warn("skipping unreadable key file", "file", entry.Name(), "error", err)
 			continue
 		}
-		info, err := armoredToInfo(string(data))
+		public, err := publicPart(parsed)
 		if err != nil {
 			slog.Warn("skipping invalid key file", "file", entry.Name(), "error", err)
 			continue
 		}
-		keys = append(keys, info)
+		keys = append(keys, Key{Info: describe(parsed), Public: public})
 	}
 
-	if s.useGnupg && gnupg.IsAvailable() {
-		keys = appendGnupgKeys(keys)
+	if !s.hasGnupg() {
+		return keys, nil
+	}
+	gnupgKeys, err := readGnupgKeys()
+	if err != nil {
+		slog.Warn("reading the GnuPG keyring failed", "error", err)
+	}
+	for _, key := range gnupgKeys {
+		isListed := slices.ContainsFunc(keys, func(listed Key) bool {
+			return listed.Info.Fingerprint == key.Info.Fingerprint
+		})
+		if !isListed {
+			keys = append(keys, key)
+		}
 	}
 	return keys, nil
 }
 
-func appendGnupgKeys(keys []*model.KeyInfo) []*model.KeyInfo {
+func (s *Store) hasGnupg() bool {
+	return s.useGnupg && gnupg.IsAvailable()
+}
+
+func readGnupgKeys() ([]Key, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), gnupgTimeout)
 	defer cancel()
 
-	publicKeys, err := gnupg.ExportPublicKeys(ctx)
+	armored, err := gnupg.ExportPublicKeys(ctx)
 	if err != nil {
-		slog.Debug("gpg export public keys failed (skipping)", "error", err)
+		return nil, err
 	}
-	secretKeys, err := gnupg.ExportSecretKeys(ctx)
+	if armored == "" {
+		return nil, nil
+	}
+	entities, err := readAllEntities(armored)
 	if err != nil {
-		slog.Debug("gpg export secret keys failed (skipping)", "error", err)
+		return nil, err
+	}
+	secretFingerprints, err := gnupg.SecretFingerprints(ctx)
+	if err != nil {
+		return nil, err
 	}
 
-	listed := make(map[string]bool, len(keys))
-	for _, key := range keys {
-		listed[key.Fingerprint] = true
-	}
-	for _, armored := range slices.Concat(publicKeys, secretKeys) {
-		info, err := armoredToInfo(armored)
+	keys := make([]Key, 0, len(entities))
+	for _, entity := range entities {
+		public, err := crypto.NewKeyFromEntity(entity)
 		if err != nil {
-			slog.Debug("skipping invalid gpg key", "error", err)
+			slog.Warn("skipping invalid GnuPG key", "error", err)
 			continue
 		}
-		if listed[info.Fingerprint] {
-			continue
-		}
-		listed[info.Fingerprint] = true
-		keys = append(keys, info)
+		info := describe(public)
+		info.IsPrivate = secretFingerprints[info.Fingerprint]
+		keys = append(keys, Key{Info: info, Public: public})
 	}
-	return keys
+	return keys, nil
+}
+
+func readKeyFile(path string) (*crypto.Key, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("keystore: %w", err)
+	}
+	return parseKey(string(data))
+}
+
+func parseKey(armored string) (*crypto.Key, error) {
+	key, err := crypto.NewKeyFromArmored(SanitizeArmored(armored))
+	if err != nil {
+		return nil, fmt.Errorf("keystore: invalid armored key: %w", err)
+	}
+	return key, nil
+}
+
+func publicPart(key *crypto.Key) (*crypto.Key, error) {
+	if !key.IsPrivate() {
+		return key, nil
+	}
+	public, err := key.ToPublic()
+	if err != nil {
+		return nil, fmt.Errorf("keystore: extract public key: %w", err)
+	}
+	return public, nil
+}
+
+func (s *Store) PublicKey(fingerprint string) (*crypto.Key, error) {
+	key, err := readKeyFile(s.keyPath(fingerprint))
+	if errors.Is(err, fs.ErrNotExist) && s.hasGnupg() {
+		key, err = exportFromGnupg(fingerprint, gnupg.ExportPublicKey)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return publicPart(key)
+}
+
+// PrivateKey returns the key as it is stored, so it may still be locked. GnuPG
+// needs the passphrase to hand out its keys.
+func (s *Store) PrivateKey(fingerprint, passphrase string) (*crypto.Key, error) {
+	key, err := readKeyFile(s.keyPath(fingerprint))
+	if errors.Is(err, fs.ErrNotExist) && s.hasGnupg() {
+		return exportFromGnupg(fingerprint, func(ctx context.Context, fingerprint string) (string, error) {
+			return gnupg.ExportSecretKey(ctx, fingerprint, passphrase)
+		})
+	}
+	return key, err
+}
+
+func exportFromGnupg(fingerprint string, export func(ctx context.Context, fingerprint string) (string, error)) (*crypto.Key, error) {
+	// Anything else could be read as an option or a search pattern by gpg.
+	if _, err := hex.DecodeString(fingerprint); err != nil || fingerprint == "" {
+		return nil, fmt.Errorf("keystore: invalid fingerprint %q", fingerprint)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), gnupgTimeout)
+	defer cancel()
+
+	armored, err := export(ctx, strings.ToUpper(fingerprint))
+	if err != nil {
+		return nil, fmt.Errorf("keystore: %w", err)
+	}
+	return parseKey(armored)
 }
 
 // Import returns the fingerprint together with ErrAlreadyExists for a known key.
 func (s *Store) Import(armored string) (string, error) {
 	armored = SanitizeArmored(armored)
-	key, err := crypto.NewKeyFromArmored(armored)
+	key, err := parseKey(armored)
 	if err != nil {
-		return "", fmt.Errorf("keystore: invalid armored key: %w", err)
+		return "", err
 	}
+	return s.importKey(key, armored)
+}
 
+func (s *Store) importKey(key *crypto.Key, armored string) (string, error) {
 	fp := key.GetFingerprint()
-	if s.contains(fp) {
+	if s.isKnown(key) {
 		return fp, ErrAlreadyExists
 	}
 	if err := s.write(fp, armored); err != nil {
@@ -123,17 +239,72 @@ func (s *Store) Import(armored string) (string, error) {
 	return fp, nil
 }
 
+// isKnown reports false for a private key of which only the public part is stored.
+func (s *Store) isKnown(key *crypto.Key) bool {
+	stored, err := readKeyFile(s.keyPath(key.GetFingerprint()))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	if err != nil {
+		slog.Warn("keeping unreadable key file", "fingerprint", key.GetFingerprint(), "error", err)
+		return true
+	}
+	return stored.IsPrivate() || !key.IsPrivate()
+}
+
+// ImportMatching imports only the key with the given fingerprint or long key ID,
+// so a keyserver cannot smuggle in other keys.
+func (s *Store) ImportMatching(armored, keyID string) (string, error) {
+	entities, err := readAllEntities(armored)
+	if err != nil {
+		return "", fmt.Errorf("keystore: %w", err)
+	}
+	for _, entity := range entities {
+		if MatchesKeyID(entity, keyID) {
+			return s.importEntity(entity)
+		}
+	}
+	return "", ErrFingerprintMismatch
+}
+
+// MatchesKeyID accepts the fingerprint or long key ID of the primary key or of a
+// subkey. Short key IDs are rejected, because they are easy to forge.
+func MatchesKeyID(entity *openpgp.Entity, keyID string) bool {
+	const longKeyIDLength = 16
+
+	keyID = strings.TrimPrefix(strings.ToLower(keyID), "0x")
+	if _, err := hex.DecodeString(keyID); err != nil || len(keyID) < longKeyIDLength {
+		return false
+	}
+	matches := func(key *packet.PublicKey) bool {
+		return strings.HasSuffix(hex.EncodeToString(key.Fingerprint), keyID)
+	}
+	return matches(entity.PrimaryKey) || slices.ContainsFunc(entity.Subkeys, func(subkey openpgp.Subkey) bool {
+		return matches(subkey.PublicKey)
+	})
+}
+
 func (s *Store) keyPath(fingerprint string) string {
 	return filepath.Join(s.dir, fingerprint+".asc")
 }
 
-func (s *Store) contains(fingerprint string) bool {
-	_, err := os.Stat(s.keyPath(fingerprint))
-	return err == nil
-}
+// write replaces the file atomically, so a failure never costs the stored key.
+func (s *Store) write(fingerprint, armored string) (err error) {
+	temporary, err := os.CreateTemp(s.dir, fingerprint+".*.tmp")
+	if err != nil {
+		return fmt.Errorf("keystore: %w", err)
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, os.Remove(temporary.Name()))
+		}
+	}()
 
-func (s *Store) write(fingerprint, armored string) error {
-	if err := os.WriteFile(s.keyPath(fingerprint), []byte(armored), 0600); err != nil {
+	_, writeErr := temporary.WriteString(armored)
+	if err := errors.Join(writeErr, temporary.Sync(), temporary.Close()); err != nil {
+		return fmt.Errorf("keystore: %w", err)
+	}
+	if err := os.Rename(temporary.Name(), s.keyPath(fingerprint)); err != nil {
 		return fmt.Errorf("keystore: %w", err)
 	}
 	return nil
@@ -144,18 +315,11 @@ func (s *Store) importEntity(entity *openpgp.Entity) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	fp := key.GetFingerprint()
-	if s.contains(fp) {
-		return fp, ErrAlreadyExists
-	}
 	armored, err := key.Armor()
 	if err != nil {
 		return "", err
 	}
-	if err := s.write(fp, armored); err != nil {
-		return "", err
-	}
-	return fp, nil
+	return s.importKey(key, armored)
 }
 
 // Packet types of a transferable key (RFC 9580 §10.1/§10.2).
@@ -376,15 +540,8 @@ func (s *Store) Preview(armored string) []model.KeyInfo {
 		if err != nil {
 			continue
 		}
-		arm, err := key.Armor()
-		if err != nil {
-			continue
-		}
-		info, err := armoredToInfo(arm)
-		if err != nil {
-			continue
-		}
-		info.AlreadyExists = s.contains(info.Fingerprint)
+		info := describe(key)
+		info.AlreadyExists = s.isKnown(key)
 		result = append(result, *info)
 	}
 	return result
@@ -412,44 +569,44 @@ func (s *Store) ImportMultiple(armored string) []model.KeyImportEntry {
 }
 
 func (s *Store) Delete(fingerprint string) error {
-	if err := os.Remove(s.keyPath(fingerprint)); err != nil && !os.IsNotExist(err) {
+	err := os.Remove(s.keyPath(fingerprint))
+	if errors.Is(err, fs.ErrNotExist) {
+		if s.hasGnupg() {
+			return ErrManagedByGnuPG
+		}
+		return nil
+	}
+	if err != nil {
 		return fmt.Errorf("keystore: %w", err)
 	}
 	return nil
 }
 
+// GetArmored only covers the keys in the directory of the store.
 func (s *Store) GetArmored(fingerprint string) (string, error) {
 	data, err := os.ReadFile(s.keyPath(fingerprint))
+	if errors.Is(err, fs.ErrNotExist) && s.hasGnupg() {
+		return "", ErrManagedByGnuPG
+	}
 	if err != nil {
 		return "", fmt.Errorf("keystore: %w", err)
 	}
 	return string(data), nil
 }
 
-func armoredToInfo(armored string) (*model.KeyInfo, error) {
-	key, err := crypto.NewKeyFromArmored(SanitizeArmored(armored))
-	if err != nil {
-		return nil, fmt.Errorf("armoredToInfo: %w", err)
-	}
-
+func describe(key *crypto.Key) *model.KeyInfo {
 	info := &model.KeyInfo{
 		Fingerprint: key.GetFingerprint(),
 		IsPrivate:   key.IsPrivate(),
 	}
 
-	if entity := key.GetEntity(); entity != nil {
-		for _, id := range entity.Identities {
-			if id.UserId != nil {
-				info.PrimaryUID = id.UserId.Name
-				info.Email = id.UserId.Email
-				break
-			}
-		}
-		if entity.PrimaryKey != nil {
-			info.CreatedAt = new(entity.PrimaryKey.CreationTime)
-		}
-		info.Subkeys = parseSubkeys(entity)
+	entity := key.GetEntity()
+	if userID := PrimaryUserID(entity); userID != nil {
+		info.PrimaryUID = userID.Name
+		info.Email = userID.Email
 	}
+	info.CreatedAt = new(entity.PrimaryKey.CreationTime)
+	info.Subkeys = parseSubkeys(entity)
 
 	now := time.Now().Unix()
 	if key.IsRevoked(now) {
@@ -460,7 +617,7 @@ func armoredToInfo(armored string) (*model.KeyInfo, error) {
 		info.Status = "valid"
 	}
 
-	return info, nil
+	return info
 }
 
 func parseSubkeys(entity *openpgp.Entity) []model.SubkeyInfo {
@@ -524,15 +681,11 @@ func algorithmLabel(pub *packet.PublicKey) string {
 }
 
 func (s *Store) Overwrite(armored string) (string, error) {
-	key, err := crypto.NewKeyFromArmored(armored)
+	key, err := parseKey(armored)
 	if err != nil {
-		return "", fmt.Errorf("keystore: invalid armored key: %w", err)
-	}
-
-	fp := key.GetFingerprint()
-	if err := s.Delete(fp); err != nil {
 		return "", err
 	}
+	fp := key.GetFingerprint()
 	if err := s.write(fp, armored); err != nil {
 		return "", err
 	}
@@ -540,13 +693,39 @@ func (s *Store) Overwrite(armored string) (string, error) {
 }
 
 func getUID(entity *openpgp.Entity) string {
-	if entity == nil {
-		return ""
-	}
-	for _, id := range entity.Identities {
-		if id.UserId != nil {
-			return id.UserId.Name
-		}
+	if userID := PrimaryUserID(entity); userID != nil {
+		return userID.Name
 	}
 	return ""
+}
+
+// PrimaryUserID prefers the user ID marked as primary, then the most recently
+// signed one. Entity.PrimaryIdentity breaks ties by random map order instead.
+func PrimaryUserID(entity *openpgp.Entity) *packet.UserId {
+	var primary *packet.UserId
+	var primarySignature *packet.Signature
+	for _, name := range slices.Sorted(maps.Keys(entity.Identities)) {
+		identity := entity.Identities[name]
+		signature, err := identity.Verify(time.Time{}, nil)
+		if err != nil {
+			signature = nil
+		}
+		if primary == nil || isPreferred(signature, primarySignature) {
+			primary, primarySignature = identity.UserId, signature
+		}
+	}
+	return primary
+}
+
+func isPreferred(candidate, current *packet.Signature) bool {
+	if candidate == nil || current == nil {
+		return candidate != nil
+	}
+	isPrimary := func(signature *packet.Signature) bool {
+		return signature.IsPrimaryId != nil && *signature.IsPrimaryId
+	}
+	if isPrimary(candidate) != isPrimary(current) {
+		return isPrimary(candidate)
+	}
+	return candidate.CreationTime.After(current.CreationTime)
 }

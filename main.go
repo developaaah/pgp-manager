@@ -35,7 +35,7 @@ func main() {
 		DragAndDrop:      &options.DragAndDrop{EnableFileDrop: true},
 		BackgroundColour: &options.RGBA{R: 28, G: 28, B: 30, A: 255},
 		AssetServer:      &assetserver.Options{Assets: assets},
-		StartHidden:      app.cfg.StartInTray && !app.needsSetup,
+		StartHidden:      app.cfg.Load().StartInTray && !app.needsSetup.Load(),
 		SingleInstanceLock: &options.SingleInstanceLock{
 			UniqueId:               "com.developaaah.pgp-manager",
 			OnSecondInstanceLaunch: app.handleSecondInstance,

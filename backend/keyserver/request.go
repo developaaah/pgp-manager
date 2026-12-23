@@ -11,9 +11,14 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/developaaah/pgp-manager/backend/keystore"
 )
 
 const userAgent = "pgp-manager/1.0"
+
+// Windows reports this code, which syscall.ECONNREFUSED does not match.
+const wsaConnectionRefused = syscall.Errno(10061)
 
 type StatusError struct {
 	Code int
@@ -56,10 +61,12 @@ func UserMessage(err error) string {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &netErr) && netErr.Timeout():
 		return "server did not respond in time"
-	case errors.Is(err, syscall.ECONNREFUSED):
+	case errors.Is(err, syscall.ECONNREFUSED), errors.Is(err, wsaConnectionRefused):
 		return "connection refused by server"
 	case errors.As(err, &dnsErr) && dnsErr.IsNotFound:
 		return "server not found (DNS)"
+	case errors.Is(err, keystore.ErrFingerprintMismatch):
+		return keystore.ErrFingerprintMismatch.Error()
 	case hasStatus(err, http.StatusNotFound):
 		return "key not found on this server"
 	case errors.As(err, &statusErr) && statusErr.Code >= http.StatusInternalServerError:

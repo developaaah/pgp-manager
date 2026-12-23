@@ -83,12 +83,6 @@
       .catch(logError('Reading the available update failed'))
     EventsOn('update:available', (tag) => availableUpdate.set(tag))
 
-    EventsOn('notification:imported', () => {
-      modalOpen = false
-      modalArmored = ''
-      pendingImportArmored.set(null)
-    })
-
     EventsOn('action:result', (data) => {
       actionResultAction = data.action || ''
       actionResultOutput = data.output || ''
@@ -96,7 +90,7 @@
       actionResultOpen = true
     })
 
-    EventsOn('clipboard-key-detected', (armored) => {
+    EventsOn('import-requested', (armored) => {
       pendingImportArmored.set(armored)
     })
 
@@ -137,9 +131,8 @@
     return () => {
       window.removeEventListener('focus', onFocus)
       window.removeEventListener('blur', onBlur)
-      EventsOff('notification:imported')
       EventsOff('action:result')
-      EventsOff('clipboard-key-detected')
+      EventsOff('import-requested')
       EventsOff('decrypt-text-requested')
       EventsOff('sign-text-requested')
       EventsOff('encrypt-text-requested')

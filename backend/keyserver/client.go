@@ -3,6 +3,7 @@ package keyserver
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ProtonMail/gopenpgp/v3/crypto"
+	"github.com/developaaah/pgp-manager/backend/keystore"
 	"github.com/developaaah/pgp-manager/backend/model"
 )
 
@@ -38,7 +40,7 @@ func SearchKeyserver(ctx context.Context, baseURL, query string) ([]model.Keyser
 		if err != nil {
 			return nil, err
 		}
-		result, err := armoredToResult(armored)
+		result, err := armoredToResult(armored, normalized)
 		if err != nil {
 			return nil, fmt.Errorf("keyserver: parse fetched key: %w", err)
 		}
@@ -55,6 +57,7 @@ func SearchKeyserver(ctx context.Context, baseURL, query string) ([]model.Keyser
 	params.Add("op", "index")
 	params.Add("search", normalized)
 	params.Add("options", "mr")
+	params.Add("fingerprint", "on")
 	searchURL.RawQuery = params.Encode()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, searchURL.String(), nil)
@@ -70,7 +73,7 @@ func SearchKeyserver(ctx context.Context, baseURL, query string) ([]model.Keyser
 	if err != nil {
 		return nil, fmt.Errorf("keyserver: search: %w", err)
 	}
-	return parseIndexResponse(string(body))
+	return parseIndexResponse(string(body)), nil
 }
 
 func FetchKey(ctx context.Context, baseURL, identifier string) (string, error) {
@@ -158,32 +161,26 @@ func PublishKey(ctx context.Context, baseURL, armored string) error {
 	logger := logger.With("method", "PublishKey")
 	logger.Debug("publishing key", "server", baseURL)
 
-	v := url.Values{}
-	v.Set("keytext", armored)
-	body := v.Encode()
-
-	var lastErr error
-	for _, ep := range []string{"/vks/v1/upload", "/pks/add"} {
-		err := doPublish(ctx, baseURL+ep, body)
-		if err == nil {
-			return nil
-		}
-		if hasStatus(err, http.StatusNotFound, http.StatusMethodNotAllowed) {
-			logger.Debug("endpoint not supported, trying fallback", "endpoint", ep)
-			lastErr = err
-			continue
-		}
+	vksBody, err := json.Marshal(map[string]string{"keytext": armored})
+	if err != nil {
+		return fmt.Errorf("keyserver: encode key: %w", err)
+	}
+	err = post(ctx, baseURL+"/vks/v1/upload", "application/json", string(vksBody))
+	if !hasStatus(err, http.StatusNotFound, http.StatusMethodNotAllowed) {
 		return err
 	}
-	return lastErr
+
+	logger.Debug("VKS is not supported, using HKP")
+	hkpBody := url.Values{"keytext": {armored}}.Encode()
+	return post(ctx, baseURL+"/pks/add", "application/x-www-form-urlencoded", hkpBody)
 }
 
-func doPublish(ctx context.Context, endpoint, formBody string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(formBody))
+func post(ctx context.Context, endpoint, contentType, body string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("keyserver: create request: %w", err)
 	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Content-Type", contentType)
 
 	if _, err := send(req, publishTimeout); err != nil {
 		return fmt.Errorf("keyserver: publish: %w", err)
@@ -191,68 +188,34 @@ func doPublish(ctx context.Context, endpoint, formBody string) error {
 	return nil
 }
 
-// parseIndexResponse parses the machine-readable output from /pks/lookup?op=index.
-// Format per key:
+// parseIndexResponse reads the machine-readable index of the HKP draft:
 //
-//	pub:<algo>:<key_length>:<creation>:<expiry>:<fingerprint>:<flags>
-//	uid:<uid_string>:<creation>:<expiry>:<flags>
+//	pub:<fingerprint or key ID>:<algorithm>:<length>:<creation>:<expiry>:<flags>
+//	uid:<percent-encoded user ID>:<creation>:<expiry>:<flags>
 //
-// Multiple keys are separated by blank lines. Each key may have multiple uid lines.
-func parseIndexResponse(body string) ([]model.KeyserverResult, error) {
-	lines := strings.Split(body, "\n")
-
+// The uid lines belong to the preceding pub line.
+func parseIndexResponse(body string) []model.KeyserverResult {
 	var results []model.KeyserverResult
-	seen := make(map[string]bool)
-
-	var currentFP string
-	var currentUID string
-
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			if currentFP != "" && !seen[currentFP] {
-				results = append(results, model.KeyserverResult{
-					Fingerprint: currentFP,
-					UID:         currentUID,
-				})
-				seen[currentFP] = true
-			}
-			currentFP = ""
-			currentUID = ""
+	for line := range strings.Lines(body) {
+		fields := strings.Split(strings.TrimSpace(line), ":")
+		if len(fields) < 2 {
 			continue
 		}
-
-		switch {
-		case strings.HasPrefix(line, "pub:"):
-			if currentFP != "" && !seen[currentFP] {
-				results = append(results, model.KeyserverResult{
-					Fingerprint: currentFP,
-					UID:         currentUID,
-				})
-				seen[currentFP] = true
+		switch fields[0] {
+		case "pub":
+			results = append(results, model.KeyserverResult{Fingerprint: fields[1]})
+		case "uid":
+			if len(results) == 0 || results[len(results)-1].UID != "" {
+				continue
 			}
-			fields := strings.Split(line, ":")
-			currentFP = ""
-			currentUID = ""
-			if len(fields) >= 6 {
-				currentFP = fields[5]
+			userID, err := url.PathUnescape(fields[1])
+			if err != nil {
+				userID = fields[1]
 			}
-		case strings.HasPrefix(line, "uid:") && currentFP != "":
-			fields := strings.Split(line, ":")
-			if len(fields) >= 2 && currentUID == "" {
-				currentUID = fields[1]
-			}
+			results[len(results)-1].UID = userID
 		}
 	}
-
-	if currentFP != "" && !seen[currentFP] {
-		results = append(results, model.KeyserverResult{
-			Fingerprint: currentFP,
-			UID:         currentUID,
-		})
-	}
-
-	return results, nil
+	return results
 }
 
 func isHex(s string) bool {
@@ -283,23 +246,21 @@ func isFingerprintQuery(q string) bool {
 	return isHex(q[2:])
 }
 
-func armoredToResult(armored string) (model.KeyserverResult, error) {
+func armoredToResult(armored, requestedKeyID string) (model.KeyserverResult, error) {
 	key, err := crypto.NewKeyFromArmored(armored)
 	if err != nil {
 		return model.KeyserverResult{}, err
 	}
-	fp := key.GetFingerprint()
-	var uid string
-	if entity := key.GetEntity(); entity != nil {
-		for _, id := range entity.Identities {
-			if id.UserId != nil {
-				uid = id.UserId.Name
-				if id.UserId.Email != "" {
-					uid = id.UserId.Name + " <" + id.UserId.Email + ">"
-				}
-				break
-			}
+	entity := key.GetEntity()
+	if !keystore.MatchesKeyID(entity, requestedKeyID) {
+		return model.KeyserverResult{}, keystore.ErrFingerprintMismatch
+	}
+	result := model.KeyserverResult{Fingerprint: key.GetFingerprint()}
+	if userID := keystore.PrimaryUserID(entity); userID != nil {
+		result.UID = userID.Name
+		if userID.Email != "" {
+			result.UID += " <" + userID.Email + ">"
 		}
 	}
-	return model.KeyserverResult{Fingerprint: fp, UID: uid}, nil
+	return result, nil
 }

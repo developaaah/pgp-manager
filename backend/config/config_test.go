@@ -52,6 +52,11 @@ func TestLoad(t *testing.T) {
 			},
 		},
 		{
+			name:    "disabled passphrase cache stays disabled",
+			content: "passphrase_cache_ttl_minutes = 0",
+			want:    func(c *Config) { c.PassphraseCacheTTLMinutes = 0 },
+		},
+		{
 			name:    "empty theme falls back to the default",
 			content: `theme = ""`,
 			want:    func(*Config) {},

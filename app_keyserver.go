@@ -15,12 +15,13 @@ import (
 )
 
 func (a *App) ListKeyservers() []model.KeyserverEntry {
-	keyservers := make([]model.KeyserverEntry, 0, len(config.BuiltinKeyserverURLs)+len(a.cfg.CustomKeyservers))
+	customURLs := a.cfg.Load().CustomKeyservers
+	keyservers := make([]model.KeyserverEntry, 0, len(config.BuiltinKeyserverURLs)+len(customURLs))
 	for _, builtinURL := range config.BuiltinKeyserverURLs {
 		label := strings.TrimPrefix(builtinURL, "https://")
 		keyservers = append(keyservers, model.KeyserverEntry{Label: label, URL: builtinURL, BuiltIn: true})
 	}
-	for _, customURL := range a.cfg.CustomKeyservers {
+	for _, customURL := range customURLs {
 		keyservers = append(keyservers, model.KeyserverEntry{Label: customURL, URL: customURL})
 	}
 	return keyservers
@@ -31,24 +32,32 @@ func (a *App) AddCustomKeyserver(rawURL string) error {
 	if rawURL == "" {
 		return fmt.Errorf("URL cannot be empty")
 	}
-	if _, err := url.Parse(rawURL); err != nil {
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
 		return fmt.Errorf("invalid URL: %w", err)
 	}
-	if slices.Contains(a.cfg.CustomKeyservers, rawURL) {
-		return errors.New("keyserver already in list")
+	if parsed.Scheme != "https" || parsed.Host == "" {
+		return errors.New("the keyserver URL must start with https://")
 	}
 	if slices.Contains(config.BuiltinKeyserverURLs, rawURL) {
 		return errors.New("already a built-in keyserver")
 	}
-	a.cfg.CustomKeyservers = append(a.cfg.CustomKeyservers, rawURL)
-	return a.cfg.Save()
+	return a.updateConfig(func(cfg *config.Config) error {
+		if slices.Contains(cfg.CustomKeyservers, rawURL) {
+			return errors.New("keyserver already in list")
+		}
+		cfg.CustomKeyservers = append(slices.Clone(cfg.CustomKeyservers), rawURL)
+		return nil
+	})
 }
 
 func (a *App) RemoveCustomKeyserver(rawURL string) error {
-	a.cfg.CustomKeyservers = slices.DeleteFunc(slices.Clone(a.cfg.CustomKeyservers), func(customURL string) bool {
-		return customURL == rawURL
+	return a.updateConfig(func(cfg *config.Config) error {
+		cfg.CustomKeyservers = slices.DeleteFunc(slices.Clone(cfg.CustomKeyservers), func(customURL string) bool {
+			return customURL == rawURL
+		})
+		return nil
 	})
-	return a.cfg.Save()
 }
 
 // StartKeyserverSearch answers with a "keyserver:results" or "keyserver:error"
@@ -74,30 +83,27 @@ func (a *App) searchKeyservers(query, serverURL string) ([]model.KeyserverResult
 	return keyserver.SearchKeyserver(a.ctx, serverURL, query)
 }
 
-func (a *App) ImportFromKeyserver(identifier, serverURL string) error {
+func (a *App) ImportFromKeyserver(fingerprint, serverURL string) error {
 	servers := []string{serverURL}
 	if serverURL == "" {
 		servers = a.allKeyserverURLs()
 	}
 
 	var lastErr error
-	for _, srv := range servers {
-		armored, err := keyserver.FetchKey(a.ctx, srv, identifier)
+	for _, server := range servers {
+		armored, err := keyserver.FetchKey(a.ctx, server, fingerprint)
 		if err != nil {
-			lastErr = err
+			lastErr = errors.New(keyserver.UserMessage(err))
 			continue
 		}
-		if _, err := a.store.ImportAll(armored); err != nil && !errors.Is(err, keystore.ErrAlreadyExists) {
+		if _, err := a.store.Load().ImportMatching(armored, fingerprint); err != nil && !errors.Is(err, keystore.ErrAlreadyExists) {
 			lastErr = err
 			continue
 		}
 		runtime.EventsEmit(a.ctx, "refresh-keys")
 		return nil
 	}
-	if lastErr != nil {
-		return fmt.Errorf("key not found: %s", keyserver.UserMessage(lastErr))
-	}
-	return fmt.Errorf("key not found on any keyserver")
+	return fmt.Errorf("import failed: %w", lastErr)
 }
 
 func (a *App) PublishToKeyserver(fingerprint, serverURL string) error {
@@ -115,5 +121,5 @@ func (a *App) PublishToKeyserver(fingerprint, serverURL string) error {
 }
 
 func (a *App) allKeyserverURLs() []string {
-	return slices.Concat(config.BuiltinKeyserverURLs, a.cfg.CustomKeyservers)
+	return slices.Concat(config.BuiltinKeyserverURLs, a.cfg.Load().CustomKeyservers)
 }
