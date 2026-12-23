@@ -32,20 +32,27 @@ dev:
 clean:
 	rm -rf $(BINDIR) build/bin
 
+# Changing Info.plist invalidates the ad-hoc signature of Wails, so sign again.
+define set_bundle_version
+	/usr/libexec/PlistBuddy \
+		-c "Set :CFBundleShortVersionString $(PLIST_VERSION)" \
+		-c "Set :CFBundleVersion $(PLIST_VERSION)" \
+		"build/bin/$(BUNDLE)/Contents/Info.plist"
+	codesign --force --deep --sign - "build/bin/$(BUNDLE)"
+endef
+
 darwin: darwin-arm64
 
 darwin-arm64:
-	/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(PLIST_VERSION)" build/darwin/Info.plist
-	/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $(PLIST_VERSION)" build/darwin/Info.plist
 	$(WAILS) build -clean -platform darwin/arm64 -ldflags "$(GO_LDFLAGS)"
+	$(set_bundle_version)
 	@mkdir -p "$(BINDIR)/darwin-arm64"
 	rm -rf "$(BINDIR)/darwin-arm64/$(BUNDLE)"
 	mv "build/bin/$(BUNDLE)" "$(BINDIR)/darwin-arm64/"
 
 darwin-amd64:
-	/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(PLIST_VERSION)" build/darwin/Info.plist
-	/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $(PLIST_VERSION)" build/darwin/Info.plist
 	$(WAILS) build -clean -platform darwin/amd64 -ldflags "$(GO_LDFLAGS)"
+	$(set_bundle_version)
 	@mkdir -p "$(BINDIR)/darwin-amd64"
 	rm -rf "$(BINDIR)/darwin-amd64/$(BUNDLE)"
 	mv "build/bin/$(BUNDLE)" "$(BINDIR)/darwin-amd64/"
