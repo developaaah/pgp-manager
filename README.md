@@ -264,16 +264,16 @@ Yes. It speaks standard OpenPGP (RFC 4880), so messages and keys are interoperab
 
 ### Prerequisites
 
-* Go 1.26+
+* Go 1.26 (with newer versions use the `make` targets, which select Go 1.26 automatically)
 * Node.js with yarn
-* Wails v2 CLI
+* Wails CLI v2.12.0: `go install github.com/wailsapp/wails/v2/cmd/wails@v2.12.0`
 * Docker (Linux cross-builds only)
 * Xcode Command Line Tools (macOS only)
 
 ### Running in Development Mode
 
 ```sh
-make dev      # or `wails dev`
+make dev
 ```
 
 Hot reload is active for both backend and frontend components.
@@ -326,7 +326,8 @@ All options are also available through the application's settings interface.
 ## Project Layout
 
 ```
-app.go                  Wails bindings, action dispatch, clipboard monitor
+app.go                  App lifecycle and update notification
+app_*.go                Wails bindings by topic, action dispatch, clipboard monitor
 main.go                 Wails bootstrap (window, tray start mode, single instance)
 platform_*.go / *.m     Platform glue: macOS Services/NSStatusItem, tray, autostart
 backend/
@@ -335,12 +336,14 @@ backend/
   clipboard/            Cheap clipboard change counters per OS
   config/               TOML config, first-run/standalone handling
   crypto/               Encrypt/decrypt/sign/verify for text + files, keygen, subkeys
-  gnupg/                GnuPG home discovery + native keyring read
+  gnupg/                Access to the GnuPG keyring through the gpg binary
   install/              System-wide install (move to /Applications, desktop entry)
   keyserver/            HKP/VKS keyserver client
   keystore/             Armored key files on disk
   notification/         System notifications (verification results)
+  services/             File manager context-menu entries (Windows/Linux)
   tray/                 Windows/Linux system tray
+  update/               Check for new releases on GitHub
 frontend/               Svelte + Tailwind UI
 build/                  Packaging: DMG script, Docker Linux builders, tray icons
 ```
@@ -364,7 +367,7 @@ Bug reports and feature requests are welcome — please [open an issue](https://
 Here's the standard flow:
 
 1. **Fork** the repository
-2. **Clone** your fork: `git clone https://github.com/developaaah/pgp-manager-test.git`
+2. **Clone** your fork: `git clone https://github.com/developaaah/pgp-manager.git`
 3. **Branch**: `git checkout -b feature/your-feature`
 4. **Commit**: `git commit -m 'feat: add some feature'`
 5. **Push**: `git push origin feature/your-feature`
@@ -376,7 +379,7 @@ Please follow the existing code style.
 
 ## Releases
 
-Releases follow [Semantic Versioning](https://semver.org). Pushing a `v*` tag to `main` triggers the automated build pipeline, which produces signed binaries and DMGs for all supported platforms and publishes them to the [releases page](https://github.com/developaaah/pgp-manager/releases).
+Releases follow [Semantic Versioning](https://semver.org). Pushing a `v*` tag to `main` triggers the automated build pipeline, which runs all tests and linters, builds binaries and DMGs for all supported platforms and publishes them to the [releases page](https://github.com/developaaah/pgp-manager/releases).
 
 Pre-release builds (`v*-beta.*`, `v*-rc.*`) are published as pre-releases and will not trigger update notifications in stable builds.
 

@@ -7,5 +7,7 @@ dev/
 
 frontend/node_modules/
 frontend/yarn.lock
+frontend/.yarn/
+frontend/.yarnrc.yml
 frontend/build/
 frontend/dist/

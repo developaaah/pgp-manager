@@ -6,6 +6,9 @@ WAILS        := wails
 DOCKER       := docker
 GO_VERSION   := 1.26
 
+# Wails v2.12.0 cannot analyze packages compiled by Go 1.27 ("without types was imported").
+export GOTOOLCHAIN := go$(shell sed -n 's/^go //p' go.mod)
+
 VERSION      ?= $(shell git describe --tags --always 2>/dev/null || echo "dev")
 GO_LDFLAGS   := -X main.appVersion=$(VERSION)
 
