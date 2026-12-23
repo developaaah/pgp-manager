@@ -15,7 +15,11 @@ env:
   WAILS_VERSION: "v2.12.0"
 
 jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
   macos:
+    needs: checks
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -41,6 +45,7 @@ jobs:
           if-no-files-found: error
 
   linux:
+    needs: checks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -61,6 +66,7 @@ jobs:
           if-no-files-found: error
 
   linux-arm:
+    needs: checks
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
@@ -79,6 +85,7 @@ jobs:
           if-no-files-found: error
 
   windows:
+    needs: checks
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4

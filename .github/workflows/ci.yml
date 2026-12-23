@@ -1,0 +1,94 @@
+name: CI
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  GO_VERSION: "1.26"
+  NODE_VERSION: "24"
+  GOLANGCI_LINT_VERSION: "v2.15.0"
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            packages: ./...
+          - os: windows-latest
+            packages: ./...
+          # The root package needs the GTK/WebKit headers on Linux.
+          - os: ubuntu-latest
+            packages: ./backend/...
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      # main.go embeds frontend/dist, which is not part of the repository.
+      - name: Create frontend placeholder
+        run: mkdir -p frontend/dist && touch frontend/dist/index.html
+
+      - name: Vet
+        run: go vet ${{ matrix.packages }}
+
+      - name: Test
+        run: go test -race ${{ matrix.packages }}
+
+  lint:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Create frontend placeholder
+        run: mkdir -p frontend/dist && touch frontend/dist/index.html
+
+      - name: Check formatting
+        run: |
+          unformatted=$(gofmt -l .)
+          echo "$unformatted"
+          test -z "$unformatted"
+
+      - name: Install golangci-lint
+        run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${{ env.GOLANGCI_LINT_VERSION }}
+
+      - name: Lint macOS
+        run: golangci-lint run ./...
+
+      - name: Lint Linux backend
+        run: GOOS=linux CGO_ENABLED=0 golangci-lint run ./backend/...
+
+      - name: Lint Windows backend
+        run: GOOS=windows CGO_ENABLED=0 golangci-lint run ./backend/...
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install dependencies
+        run: yarn install
+
+      - name: Build
+        run: yarn build
