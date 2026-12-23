@@ -801,7 +801,7 @@ func (a *App) ImportFromKeyserver(identifier, serverURL string) error {
 	return fmt.Errorf("key not found on any keyserver")
 }
 
-// PublishToKeyserver exports the given key and publishes it to the specified keyserver.
+// PublishToKeyserver publishes the public part of the given key to the specified keyserver.
 // A specific serverURL is required (auto mode is not supported for publishing).
 //
 //bind
@@ -809,11 +809,11 @@ func (a *App) PublishToKeyserver(fingerprint, serverURL string) error {
 	if serverURL == "" {
 		return fmt.Errorf("please select a specific keyserver to publish to")
 	}
-	armored, err := a.store.GetArmored(fingerprint)
+	publicKey, err := a.GetPublicKey(fingerprint)
 	if err != nil {
 		return fmt.Errorf("export failed: %w", err)
 	}
-	if err := keyserver.PublishKey(a.ctx, serverURL, armored); err != nil {
+	if err := keyserver.PublishKey(a.ctx, serverURL, publicKey); err != nil {
 		return fmt.Errorf("keyserver publish failed: %w", err)
 	}
 	return nil
