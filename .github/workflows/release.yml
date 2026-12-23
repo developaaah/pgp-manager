@@ -46,7 +46,9 @@ jobs:
 
   linux:
     needs: checks
-    runs-on: ubuntu-latest
+    # Docker 29.4.2 on ubuntu-26.04 cuts off networking in 386 containers:
+    # https://github.com/actions/runner-images/issues/14790
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
