@@ -11,7 +11,7 @@
   import Toggle from '../Toggle.svelte'
 
   const GITHUB_URL = 'https://github.com/developaaah/pgp-manager'
-  const SUPPORT_URL = 'https://github.com/developaaah/pgp-manager-test#support-the-project'
+  const SUPPORT_URL = 'https://github.com/developaaah/pgp-manager#support-the-project'
 
   let theme = 'dark'
   let cacheTTL = 15
