@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
 	"os/exec"
 	"strings"
 	"syscall"
@@ -35,20 +36,30 @@ func xmlEscape(s string) string {
 	).Replace(s)
 }
 
-// showToast renders the given toast XML via PowerShell.
-func showToast(ctx context.Context, toastXML string) error {
-	ps := fmt.Sprintf(`
+// toastXMLEnv carries the toast XML to PowerShell. The XML contains user IDs of
+// foreign keys and must never become part of the script text: PowerShell also
+// accepts typographic quotes as string delimiters, so escaping is error-prone.
+const toastXMLEnv = "PGP_MANAGER_TOAST_XML"
+
+const toastScript = `
 [Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime] | Out-Null
 [Windows.Data.Xml.Dom.XmlDocument,Windows.Data.Xml.Dom,ContentType=WindowsRuntime] | Out-Null
 $xml = [Windows.Data.Xml.Dom.XmlDocument]::new()
-$xml.LoadXml('%s')
+$xml.LoadXml($env:` + toastXMLEnv + `)
 $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
-[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('%s').Show($toast)
-`, strings.ReplaceAll(toastXML, "'", "''"), powershellAUMID)
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('` + powershellAUMID + `').Show($toast)
+`
 
-	cmd := exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", ps)
+func toastCommand(ctx context.Context, toastXML string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", toastScript)
+	cmd.Env = append(os.Environ(), toastXMLEnv+"="+toastXML)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	if out, err := cmd.CombinedOutput(); err != nil {
+	return cmd
+}
+
+// showToast renders the given toast XML via PowerShell.
+func showToast(ctx context.Context, toastXML string) error {
+	if out, err := toastCommand(ctx, toastXML).CombinedOutput(); err != nil {
 		slog.Debug("windows toast failed", "error", err, "output", string(out))
 		return fmt.Errorf("notification: powershell: %w", err)
 	}
