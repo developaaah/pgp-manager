@@ -9,9 +9,6 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@floating-ui/dom": "^1.5.3",
-    "@melt-ui/svelte": "^0.83.0",
-    "bits-ui": "^0.21.0",
     "carbon-icons-svelte": "^11.0.0"
   },
   "devDependencies": {

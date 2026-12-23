@@ -36,11 +36,11 @@
   let installMsg = ''
   let installError = ''
 
-  let ctxSupported = false
-  let ctxInstalled = false
-  let ctxBusy = false
-  let ctxMsg = ''
-  let ctxError = ''
+  let contextMenuSupported = false
+  let contextMenuInstalled = false
+  let contextMenuBusy = false
+  let contextMenuMsg = ''
+  let contextMenuError = ''
 
   const keyModeOptions = [
     { value: 'off',     label: 'Off' },
@@ -85,23 +85,24 @@
       clipPrivateKeys = cfg.ClipDetectPrivateKeys || 'unknown'
       clipSignatures = cfg.ClipDetectSignatures ?? true
       autoCopy = cfg.AutoCopyResults ?? true
-    } catch {}
+    } catch (e) { saveError = String(e) }
     try {
       [autostartSupported, autostartOn] = await Promise.all([AutostartSupported(), GetAutostart()])
-    } catch {}
+    } catch (e) { console.error('Reading the autostart state failed', e) }
     try {
       [version, installSupported, installed] =
         await Promise.all([AppVersion(), InstallSupported(), IsInstalled()])
-    } catch {}
+    } catch (e) { console.error('Reading the install state failed', e) }
     try {
-      [ctxSupported, ctxInstalled] =
+      [contextMenuSupported, contextMenuInstalled] =
         await Promise.all([ContextMenuSupported(), ContextMenuInstalled()])
-    } catch {}
+    } catch (e) { console.error('Reading the context menu state failed', e) }
     await loadKeyservers()
   })
 
   async function loadKeyservers() {
-    try { keyservers = await ListKeyservers() } catch {}
+    try { keyservers = await ListKeyservers() }
+    catch (e) { addServerError = String(e) }
   }
 
   async function save() {
@@ -144,10 +145,6 @@
     }
   }
 
-  async function onChange() {
-    await save()
-  }
-
   async function handleAddServer() {
     addServerError = ''
     const u = newServerURL.trim().replace(/\/$/, '')
@@ -168,7 +165,7 @@
     try {
       await RemoveCustomKeyserver(url)
       await loadKeyservers()
-    } catch {}
+    } catch (e) { addServerError = String(e) }
   }
 
   function onAddKeydown(e) {
@@ -187,24 +184,24 @@
   }
 
   async function handleContextMenuToggle() {
-    ctxBusy = true
-    ctxError = ''
-    ctxMsg = ''
+    contextMenuBusy = true
+    contextMenuError = ''
+    contextMenuMsg = ''
     try {
-      if (ctxInstalled) {
+      if (contextMenuInstalled) {
         await UninstallContextMenu()
-        ctxMsg = 'Context-menu entries removed.'
+        contextMenuMsg = 'Context-menu entries removed.'
       } else {
         await InstallContextMenu()
-        ctxMsg = platform === 'windows'
+        contextMenuMsg = platform === 'windows'
           ? 'Installed — entries appear in the Explorer right-click menu (Windows 11: under "Show more options").'
           : 'Installed — entries appear in the file manager\'s right-click menu (Nautilus may need a restart).'
       }
-      ctxInstalled = await ContextMenuInstalled()
+      contextMenuInstalled = await ContextMenuInstalled()
     } catch (e) {
-      ctxError = String(e)
+      contextMenuError = String(e)
     } finally {
-      ctxBusy = false
+      contextMenuBusy = false
     }
   }
 
@@ -249,7 +246,7 @@
           {#each themeOptions as opt}
             <button
               type="button"
-              on:click={() => { theme = opt.value; onChange() }}
+              on:click={() => { theme = opt.value; save() }}
               class="h-7 px-3 text-[12px] font-medium transition-colors duration-75
                      {theme === opt.value
                        ? 'bg-pgp-accent text-white'
@@ -266,7 +263,7 @@
             Copy the result of Encrypt and Sign to the clipboard automatically
           </p>
         </div>
-        <Toggle bind:checked={autoCopy} on:change={onChange} />
+        <Toggle bind:checked={autoCopy} on:change={save} />
       </div>
 
       <div class="flex items-center justify-between gap-4 py-3">
@@ -280,7 +277,7 @@
           {#each ttlOptions as opt}
             <button
               type="button"
-              on:click={() => { cacheTTL = opt.value; onChange() }}
+              on:click={() => { cacheTTL = opt.value; save() }}
               class="h-7 px-3 text-[12px] font-medium transition-colors duration-75
                      {cacheTTL === opt.value
                        ? 'bg-pgp-accent text-white'
@@ -306,7 +303,7 @@
             Start hidden in the tray instead of opening the window
           </p>
         </div>
-        <Toggle bind:checked={startInTray} on:change={onChange} />
+        <Toggle bind:checked={startInTray} on:change={save} />
       </div>
 
       <div class="flex items-center justify-between gap-4 py-3">
@@ -344,7 +341,7 @@
             Open the window and decrypt when a matching private key exists
           </p>
         </div>
-        <Toggle bind:checked={clipMessages} on:change={onChange} />
+        <Toggle bind:checked={clipMessages} on:change={save} />
       </div>
 
       <div class="flex items-center justify-between gap-4 py-3">
@@ -358,7 +355,7 @@
           {#each keyModeOptions as opt}
             <button
               type="button"
-              on:click={() => { clipPublicKeys = opt.value; onChange() }}
+              on:click={() => { clipPublicKeys = opt.value; save() }}
               class="h-7 px-3 text-[12px] font-medium transition-colors duration-75
                      {clipPublicKeys === opt.value
                        ? 'bg-pgp-accent text-white'
@@ -379,7 +376,7 @@
           {#each keyModeOptions as opt}
             <button
               type="button"
-              on:click={() => { clipPrivateKeys = opt.value; onChange() }}
+              on:click={() => { clipPrivateKeys = opt.value; save() }}
               class="h-7 px-3 text-[12px] font-medium transition-colors duration-75
                      {clipPrivateKeys === opt.value
                        ? 'bg-pgp-accent text-white'
@@ -396,7 +393,7 @@
             Verify signed messages silently — the result arrives as a notification
           </p>
         </div>
-        <Toggle bind:checked={clipSignatures} on:change={onChange} />
+        <Toggle bind:checked={clipSignatures} on:change={save} />
       </div>
 
     </div>
@@ -415,7 +412,7 @@
         <input
           type="text"
           bind:value={keysDir}
-          on:change={onChange}
+          on:change={save}
           placeholder="Default (~/.pgp)"
           spellcheck="false"
           class="flex-1 min-w-0 h-9 px-3 rounded-field text-[12px] font-mono
@@ -510,7 +507,7 @@
     </div>
   </section>
 
-  {#if installSupported || ctxSupported || platform === 'darwin'}
+  {#if installSupported || contextMenuSupported || platform === 'darwin'}
     <section>
       <p class="text-[11px] font-bold uppercase tracking-[0.07em] text-pgp-text-4 mb-2 px-1">
         System
@@ -546,7 +543,7 @@
           {/if}
         {/if}
 
-        {#if ctxSupported}
+        {#if contextMenuSupported}
           <div class="flex items-center justify-between gap-4 py-3">
             <div class="min-w-0">
               <p class="text-[13px] text-pgp-text-2">File Manager Context Menu</p>
@@ -561,17 +558,17 @@
             <button
               type="button"
               on:click={handleContextMenuToggle}
-              disabled={ctxBusy}
+              disabled={contextMenuBusy}
               class="flex-shrink-0 h-8 px-4 rounded-btn text-[12px] font-medium
                      bg-pgp-fill-2 border border-pgp-border-strong text-pgp-text-2
                      hover:bg-pgp-fill disabled:opacity-50 transition-colors duration-75"
-            >{ctxBusy ? 'Working…' : ctxInstalled ? 'Remove' : 'Install'}</button>
+            >{contextMenuBusy ? 'Working…' : contextMenuInstalled ? 'Remove' : 'Install'}</button>
           </div>
-          {#if ctxMsg}
-            <p class="py-2 text-[12px] text-pgp-text-3">{ctxMsg}</p>
+          {#if contextMenuMsg}
+            <p class="py-2 text-[12px] text-pgp-text-3">{contextMenuMsg}</p>
           {/if}
-          {#if ctxError}
-            <p class="py-2 text-[12px] text-red-500">{ctxError}</p>
+          {#if contextMenuError}
+            <p class="py-2 text-[12px] text-red-500">{contextMenuError}</p>
           {/if}
         {/if}
 

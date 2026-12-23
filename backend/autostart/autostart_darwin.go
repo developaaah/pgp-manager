@@ -1,6 +1,5 @@
 //go:build darwin
 
-// Package autostart manages launching PGP Manager at login.
 package autostart
 
 /*
@@ -16,13 +15,10 @@ import "C"
 
 import "fmt"
 
-// Supported reports whether login items can be managed (SMAppService needs
-// macOS 13+ and a proper app bundle).
 func Supported() bool {
 	return C.pgp_autostart_supported() == 1
 }
 
-// Enabled reports whether the app is registered as a login item.
 func Enabled() (bool, error) {
 	switch C.pgp_autostart_status() {
 	case 1:
@@ -34,7 +30,6 @@ func Enabled() (bool, error) {
 	}
 }
 
-// SetEnabled registers or unregisters the app as a login item.
 func SetEnabled(enable bool) error {
 	v := 0
 	if enable {

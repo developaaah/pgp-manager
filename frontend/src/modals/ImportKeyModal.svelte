@@ -1,6 +1,8 @@
 <script>
   import { createEventDispatcher } from 'svelte'
   import { ImportMultipleKeys, PreviewKeys } from '../../wailsjs/go/main/App'
+  import { shortFingerprint } from '../lib/fingerprint.js'
+  import { modalDialog } from '../lib/modalDialog.js'
 
   export let open = false
   export let armored = ''
@@ -26,7 +28,7 @@
   async function loadPreview() {
     previewLoading = true
     try { preview = await PreviewKeys(armored.trim()) }
-    catch { preview = [] }
+    catch (e) { preview = []; error = String(e) }
     finally { previewLoading = false }
   }
 
@@ -57,25 +59,11 @@
     if (e.key === 'Escape') { e.preventDefault(); close() }
     if (e.key === 'Enter' && !e.isComposing) handleImport()
   }
-
-  function dialogAction(node) {
-    node.showModal()
-    const onNativeClose = () => close()
-    node.addEventListener('close', onNativeClose)
-    return {
-      destroy() {
-        node.removeEventListener('close', onNativeClose)
-        if (node.open) node.close()
-      }
-    }
-  }
-
-  function shortFp(fp) { return fp ? '…' + fp.slice(-8).toUpperCase() : '' }
 </script>
 
 {#if open}
 <dialog
-  use:dialogAction
+  use:modalDialog={close}
   on:keydown={handleKeydown}
   class="rounded-[12px] overflow-hidden
          bg-pgp-elevated border border-pgp-border
@@ -125,7 +113,7 @@
               {/if}
             </div>
             <span class="text-[10px] font-mono text-pgp-text-4 flex-shrink-0">
-              {shortFp(key.Fingerprint)}
+              {shortFingerprint(key.Fingerprint)}
             </span>
             {#if key.AlreadyExists}
               <span class="text-[10px] px-[6px] py-[1px] rounded-full flex-shrink-0
@@ -161,7 +149,7 @@
                 <circle cx="8" cy="8" r="7" stroke="currentColor" stroke-width="1.3"/>
                 <path d="M5.5 8.5l2 2 3.5-4.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
               </svg>
-              <span class="text-pgp-text-2 truncate">{result.UID || shortFp(result.Fingerprint) || 'Key imported'}</span>
+              <span class="text-pgp-text-2 truncate">{result.UID || shortFingerprint(result.Fingerprint) || 'Key imported'}</span>
             {:else}
               <svg aria-hidden="true" class="w-3.5 h-3.5 text-red-500 flex-shrink-0" viewBox="0 0 16 16" fill="none">
                 <circle cx="8" cy="8" r="7" stroke="currentColor" stroke-width="1.3"/>

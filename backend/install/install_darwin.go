@@ -1,7 +1,5 @@
 //go:build darwin
 
-// Package install manages the system-wide installation of PGP Manager
-// (macOS: copy the app bundle to /Applications, Linux: desktop entry).
 package install
 
 import (
@@ -12,8 +10,6 @@ import (
 	"strings"
 )
 
-// bundlePath returns the path of the .app bundle the running executable
-// lives in, or an error when not running from a bundle (wails dev).
 func bundlePath() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
@@ -30,13 +26,11 @@ func bundlePath() (string, error) {
 	return dir, nil
 }
 
-// Supported reports whether a system-wide install is possible.
 func Supported() bool {
 	_, err := bundlePath()
 	return err == nil
 }
 
-// Installed reports whether the app already runs from /Applications.
 func Installed() bool {
 	b, err := bundlePath()
 	if err != nil {
@@ -45,8 +39,6 @@ func Installed() bool {
 	return strings.HasPrefix(b, "/Applications/")
 }
 
-// Install copies the app bundle to /Applications. The icon parameter is
-// unused on macOS (the bundle carries its own icon).
 func Install(_ []byte) error {
 	b, err := bundlePath()
 	if err != nil {

@@ -5,6 +5,7 @@
     ListKeyservers, StartKeyserverSearch, ImportFromKeyserver,
     PublishToKeyserver, AddCustomKeyserver, RemoveCustomKeyserver, ListKeys
   } from '../../../wailsjs/go/main/App'
+  import { shortFingerprint } from '../fingerprint.js'
 
   let keyservers = []
   let selectedURL = ''
@@ -37,7 +38,7 @@
       const keys = await ListKeys()
       privateKeys = keys.filter(k => k.IsPrivate)
       if (privateKeys.length) publishFp = privateKeys[0].Fingerprint
-    } catch {}
+    } catch (e) { console.error('Loading the private keys failed', e) }
 
     EventsOn('keyserver:results', (data) => {
       results = Array.isArray(data) ? data : []
@@ -62,7 +63,7 @@
       if (keyservers.length && !publishServerURL) {
         publishServerURL = keyservers[0].URL
       }
-    } catch {}
+    } catch (e) { addServerError = String(e) }
   }
 
   function handleSearch() {
@@ -127,21 +128,13 @@
     try {
       await RemoveCustomKeyserver(url)
       await loadKeyservers()
-    } catch {}
+    } catch (e) { addServerError = String(e) }
   }
 
   function onAddKeydown(e) {
     if (e.key === 'Enter') handleAddServer()
     if (e.key === 'Escape') { showAddServer = false; addServerError = '' }
   }
-
-  function shortFp(fp) {
-    return fp ? '…' + fp.slice(-8).toUpperCase() : ''
-  }
-
-  $: selectedLabel = selectedURL === ''
-    ? 'Auto (all servers)'
-    : (keyservers.find(k => k.URL === selectedURL)?.Label || selectedURL)
 </script>
 
 <div class="px-7 pt-6 pb-5 flex-shrink-0 border-b border-pgp-border">
@@ -278,7 +271,7 @@
                       hover:bg-pgp-border/30 transition-colors duration-75">
             <div class="flex-1 min-w-0">
               <p class="text-[14px] text-pgp-text truncate">{result.UID || result.Email}</p>
-              <p class="text-[11px] text-pgp-text-3 font-mono mt-[2px]">{shortFp(result.Fingerprint)}</p>
+              <p class="text-[11px] text-pgp-text-3 font-mono mt-[2px]">{shortFingerprint(result.Fingerprint)}</p>
             </div>
             {#if importErrors[result.Fingerprint]}
               <span class="text-[12px] text-red-500">{importErrors[result.Fingerprint]}</span>

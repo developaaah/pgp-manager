@@ -1,6 +1,5 @@
 //go:build windows
 
-// Package autostart manages launching PGP Manager at login.
 package autostart
 
 import (
@@ -15,29 +14,26 @@ const (
 	valueName  = "PGP Manager"
 )
 
-// Supported reports whether login items can be managed.
 func Supported() bool {
 	return true
 }
 
-// Enabled reports whether the Run-key entry exists.
-func Enabled() (bool, error) {
+func Enabled() (enabled bool, err error) {
 	k, err := registry.OpenKey(registry.CURRENT_USER, runKeyPath, registry.QUERY_VALUE)
 	if err != nil {
 		return false, nil
 	}
-	defer k.Close()
+	defer func() { err = errors.Join(err, k.Close()) }()
 	_, _, err = k.GetStringValue(valueName)
 	return err == nil, nil
 }
 
-// SetEnabled creates or removes the HKCU Run-key entry.
-func SetEnabled(enable bool) error {
+func SetEnabled(enable bool) (err error) {
 	k, _, err := registry.CreateKey(registry.CURRENT_USER, runKeyPath, registry.SET_VALUE)
 	if err != nil {
 		return err
 	}
-	defer k.Close()
+	defer func() { err = errors.Join(err, k.Close()) }()
 	if enable {
 		exe, err := os.Executable()
 		if err != nil {

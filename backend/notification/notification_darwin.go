@@ -35,14 +35,11 @@ func (n *darwinNotifier) RequestPermission(_ context.Context) error {
 	return nil
 }
 
-// ready reports whether UNUserNotificationCenter is usable (proper app bundle
-// and authorization granted). Otherwise notifications fall back to osascript.
 func (n *darwinNotifier) ready() bool {
 	return C.pgp_notifications_ready() != 0
 }
 
-// osascriptNotify shows a notification via AppleScript. Works without an app
-// bundle (wails dev) and without notification authorization.
+// osascriptNotify works without an app bundle and without authorization.
 func osascriptNotify(ctx context.Context, title, body string) error {
 	script := fmt.Sprintf("display notification %q with title %q", body, title)
 	return exec.CommandContext(ctx, "osascript", "-e", script).Run()

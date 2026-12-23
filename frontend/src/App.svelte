@@ -29,17 +29,26 @@
   let actionResultOutput = ''
   let actionResultError = ''
 
-  // Global passphrase prompt for tray/context actions — the backend blocks
-  // until ProvidePassphrase answers the request id.
-  let ppReqOpen = false
-  let ppReqId = 0
-  let ppReqLabel = ''
-  let ppReqAnswered = false
+  let passphraseOpen = false
+  let passphraseRequestId = 0
+  let passphraseKeyLabel = ''
+  let passphraseAnswered = false
+
+  function logError(message) {
+    return (e) => console.error(message, e)
+  }
+
+  async function applyConfiguredTheme() {
+    try {
+      const cfg = await GetConfig()
+      themeOverride.set(cfg.Theme || 'dark')
+    } catch (e) { console.error('Loading the theme failed', e) }
+  }
 
   function answerPassphrase(passphrase, cancelled) {
-    if (ppReqAnswered) return
-    ppReqAnswered = true
-    ProvidePassphrase(ppReqId, passphrase, cancelled).catch(() => {})
+    if (passphraseAnswered) return
+    passphraseAnswered = true
+    ProvidePassphrase(passphraseRequestId, passphrase, cancelled).catch(logError('Answering the passphrase prompt failed'))
   }
 
   const mq = typeof window !== 'undefined'
@@ -61,9 +70,8 @@
   onMount(async () => {
     try {
       [platform, needsSetup] = await Promise.all([GetPlatform(), NeedsSetup()])
-      const cfg = await GetConfig()
-      themeOverride.set(cfg.Theme || 'dark')
-    } catch {}
+    } catch (e) { console.error('Reading the platform failed', e) }
+    await applyConfiguredTheme()
     setupChecked = true
 
     const onFocus = () => (focused = true)
@@ -71,7 +79,8 @@
     window.addEventListener('focus', onFocus)
     window.addEventListener('blur', onBlur)
 
-    GetAvailableUpdate().then(tag => { if (tag) availableUpdate.set(tag) }).catch(() => {})
+    GetAvailableUpdate().then(tag => { if (tag) availableUpdate.set(tag) })
+      .catch(logError('Reading the available update failed'))
     EventsOn('update:available', (tag) => availableUpdate.set(tag))
 
     EventsOn('notification:imported', () => {
@@ -109,25 +118,21 @@
     EventsOn('encrypt-file-requested', (paths) => {
       activeView = 'files'
       const arr = Array.isArray(paths) ? paths : [paths]
-      // Merge with a not-yet-consumed request instead of replacing it — a
-      // second event must never silently drop the first one's files.
       pendingEncryptFiles.update(prev => (prev ? [...prev, ...arr] : arr))
     })
 
     EventsOn('passphrase-requested', (req) => {
-      // A newer request supersedes an unanswered one — cancel the old
-      // waiter so its action goroutine does not hang.
-      if (ppReqOpen && !ppReqAnswered) {
-        ProvidePassphrase(ppReqId, '', true).catch(() => {})
+      // Cancel the superseded request so its action goroutine does not hang.
+      if (passphraseOpen && !passphraseAnswered) {
+        ProvidePassphrase(passphraseRequestId, '', true).catch(logError('Cancelling the passphrase prompt failed'))
       }
-      ppReqId = req.id
-      ppReqLabel = req.keyLabel || ''
-      ppReqAnswered = false
-      ppReqOpen = true
+      passphraseRequestId = req.id
+      passphraseKeyLabel = req.keyLabel || ''
+      passphraseAnswered = false
+      passphraseOpen = true
     })
 
-    // Backend action events are gated until the listeners above exist.
-    FrontendReady().catch(() => {})
+    FrontendReady().catch(logError('Signalling readiness failed'))
 
     return () => {
       window.removeEventListener('focus', onFocus)
@@ -198,10 +203,7 @@
     <SetupModal
       on:done={async () => {
         needsSetup = false
-        try {
-          const cfg = await GetConfig()
-          themeOverride.set(cfg.Theme || 'dark')
-        } catch {}
+        await applyConfiguredTheme()
       }}
     />
   {/if}
@@ -229,11 +231,11 @@
   {/if}
 
   <PassphraseModal
-    bind:open={ppReqOpen}
-    keyLabel={ppReqLabel}
+    bind:open={passphraseOpen}
+    keyLabel={passphraseKeyLabel}
     confirmLabel="Unlock"
     allowEmpty={true}
-    on:confirm={(e) => { answerPassphrase(e.detail.passphrase, false); ppReqOpen = false }}
+    on:confirm={(e) => { answerPassphrase(e.detail.passphrase, false); passphraseOpen = false }}
     on:close={() => answerPassphrase('', true)}
   />
 

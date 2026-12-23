@@ -24,23 +24,18 @@ func main() {
 	app := NewApp()
 
 	err := wails.Run(&options.App{
-		Title:            "PGP Manager",
-		Width:            1100,
-		Height:           680,
-		MinWidth:         800,
-		MinHeight:        520,
-		MaxWidth:         1920,
-		MaxHeight:        1080,
-		// No Frameless — that would remove macOS traffic lights entirely.
-		// Mac.TitleBar: TitleBarHiddenInset() makes content fill the full window
-		// while keeping native traffic lights; HTML drag region handles window moving.
+		Title:     "PGP Manager",
+		Width:     1100,
+		Height:    680,
+		MinWidth:  800,
+		MinHeight: 520,
+		MaxWidth:  1920,
+		MaxHeight: 1080,
+		// Frameless would remove the macOS traffic lights.
 		DragAndDrop:      &options.DragAndDrop{EnableFileDrop: true},
 		BackgroundColour: &options.RGBA{R: 28, G: 28, B: 30, A: 255},
 		AssetServer:      &assetserver.Options{Assets: assets},
-		// With "Run in System Tray" enabled the window only appears when
-		// explicitly opened (tray menu, service action, auto-detect).
-		// During first-run setup the window always shows.
-		StartHidden: app.cfg.StartInTray && !app.needsSetup,
+		StartHidden:      app.cfg.StartInTray && !app.needsSetup,
 		SingleInstanceLock: &options.SingleInstanceLock{
 			UniqueId:               "com.developaaah.pgp-manager",
 			OnSecondInstanceLaunch: app.handleSecondInstance,
@@ -64,8 +59,6 @@ func main() {
 			Icon:        appIcon,
 			ProgramName: "PGP Manager",
 		},
-		// Close behavior is dynamic (OnBeforeClose): tray mode hides the
-		// window, non-tray mode quits the app.
 	})
 	if err != nil {
 		slog.Error("wails run failed", "error", err)

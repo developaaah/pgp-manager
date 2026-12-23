@@ -1,6 +1,5 @@
 //go:build linux
 
-// Package autostart manages launching PGP Manager at login.
 package autostart
 
 import (
@@ -9,7 +8,6 @@ import (
 	"path/filepath"
 )
 
-// desktopFile returns the XDG autostart entry path.
 func desktopFile() (string, error) {
 	cfg := os.Getenv("XDG_CONFIG_HOME")
 	if cfg == "" {
@@ -22,12 +20,10 @@ func desktopFile() (string, error) {
 	return filepath.Join(cfg, "autostart", "pgp-manager.desktop"), nil
 }
 
-// Supported reports whether login items can be managed.
 func Supported() bool {
 	return true
 }
 
-// Enabled reports whether the XDG autostart entry exists.
 func Enabled() (bool, error) {
 	path, err := desktopFile()
 	if err != nil {
@@ -37,7 +33,6 @@ func Enabled() (bool, error) {
 	return err == nil, nil
 }
 
-// SetEnabled creates or removes the XDG autostart .desktop entry.
 func SetEnabled(enable bool) error {
 	path, err := desktopFile()
 	if err != nil {

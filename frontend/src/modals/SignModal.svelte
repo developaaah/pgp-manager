@@ -1,6 +1,8 @@
 <script>
   import { createEventDispatcher } from 'svelte'
   import { ListKeys } from '../../wailsjs/go/main/App'
+  import { shortFingerprint } from '../lib/fingerprint.js'
+  import { modalDialog } from '../lib/modalDialog.js'
 
   export let open = false
 
@@ -22,7 +24,7 @@
         const first = keys.find(k => k.IsPrivate)
         if (first) signingFp = first.Fingerprint
       }
-    } catch { error = 'Could not load keys.' }
+    } catch (e) { error = `Could not load keys: ${e}` }
     finally { loading = false }
   }
 
@@ -48,24 +50,11 @@
   }
 
   $: if (open) load()
-
-  function dialogAction(node) {
-    node.showModal()
-    node.addEventListener('close', close)
-    return {
-      destroy() {
-        node.removeEventListener('close', close)
-        if (node.open) node.close()
-      }
-    }
-  }
-
-  function shortFp(fp) { return fp ? fp.slice(-8).toUpperCase() : '' }
 </script>
 
 {#if open}
 <dialog
-  use:dialogAction
+  use:modalDialog={close}
   on:keydown={handleKeydown}
   class="rounded-[12px] overflow-hidden
          bg-pgp-elevated border border-pgp-border
@@ -112,7 +101,7 @@
             <div class="flex-1 min-w-0">
               <p class="text-[13px] text-pgp-text truncate">{key.PrimaryUID || key.Email}</p>
               <p class="text-[11px] text-pgp-text-3 mt-[1px] truncate">
-                {key.PrimaryUID && key.Email ? key.Email + ' · ' : ''}<span class="font-mono">…{shortFp(key.Fingerprint)}</span>
+                {key.PrimaryUID && key.Email ? key.Email + ' · ' : ''}<span class="font-mono">{shortFingerprint(key.Fingerprint)}</span>
               </p>
             </div>
           </div>

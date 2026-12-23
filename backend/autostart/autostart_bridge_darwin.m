@@ -1,17 +1,12 @@
-// Objective-C bridge for SMAppService login items (macOS 13+).
-// Compiled only on darwin (OS suffix in filename).
-
 #import <Foundation/Foundation.h>
 #import <ServiceManagement/ServiceManagement.h>
 
-// pgp_has_bundle mirrors the notification bridge: SMAppService requires a
-// proper .app bundle (wails dev runs from a temp directory).
+// SMAppService requires an .app bundle; wails dev runs without one.
 static BOOL pgp_autostart_has_bundle(void) {
     NSString* bid = [[NSBundle mainBundle] bundleIdentifier];
     return (bid != nil && bid.length > 0);
 }
 
-// pgp_autostart_supported returns 1 when SMAppService is available.
 int pgp_autostart_supported(void) {
     if (@available(macOS 13.0, *)) {
         return pgp_autostart_has_bundle() ? 1 : 0;
@@ -19,7 +14,7 @@ int pgp_autostart_supported(void) {
     return 0;
 }
 
-// pgp_autostart_status returns 1 (enabled), 0 (disabled) or -1 (unsupported).
+// 1 = enabled, 0 = disabled, -1 = unsupported
 int pgp_autostart_status(void) {
     if (@available(macOS 13.0, *)) {
         if (!pgp_autostart_has_bundle()) return -1;
@@ -28,7 +23,7 @@ int pgp_autostart_status(void) {
     return -1;
 }
 
-// pgp_autostart_set returns 0 (ok), -1 (unsupported) or -2 (error).
+// 0 = ok, -1 = unsupported, -2 = error
 int pgp_autostart_set(int enable) {
     if (@available(macOS 13.0, *)) {
         if (!pgp_autostart_has_bundle()) return -2;

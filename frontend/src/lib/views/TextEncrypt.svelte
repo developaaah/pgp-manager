@@ -1,12 +1,12 @@
 <script>
   import { onMount } from 'svelte'
   import RecipientModal from '../../modals/RecipientModal.svelte'
-  import PassphraseModal from '../../modals/PassphraseModal.svelte'
+  import PassphrasePrompt from '../../modals/PassphrasePrompt.svelte'
   import ImportKeyModal from '../../modals/ImportKeyModal.svelte'
   import SignModal from '../../modals/SignModal.svelte'
   import {
     ListKeys, EncryptText, DecryptText, SignText, VerifyText,
-    FindDecryptionKey, GetCachedPassphrase, HasCachedPassphrase, CachePassphrase, ReadClipboard,
+    FindDecryptionKey, CachePassphrase, ReadClipboard,
     GetConfig, SetClipboardText
   } from '../../../wailsjs/go/main/App'
   import { pendingDecryptText, pendingSignText, pendingEncryptText } from '../../stores.js'
@@ -28,10 +28,7 @@
   let selectedFingerprints = []
   let showRecipientModal = false
 
-  let showPassphraseModal = false
-  let passphraseKeyLabel = ''
-  let passphraseConfirmLabel = 'Decrypt'
-  let passphraseResolve = null
+  let passphrasePrompt
 
   let showSignModal = false
 
@@ -85,21 +82,25 @@
   let autoCopy = false
 
   onMount(async () => {
+    await loadPrivateKeys()
+    try {
+      autoCopy = (await GetConfig()).AutoCopyResults ?? false
+    } catch (e) { error = String(e) }
+  })
+
+  async function loadPrivateKeys() {
     try {
       const keys = await ListKeys()
       privateKeys = keys.filter(k => k.IsPrivate)
-    } catch {}
-    try {
-      autoCopy = (await GetConfig()).AutoCopyResults ?? false
-    } catch {}
-  })
+    } catch (e) { error = String(e) }
+  }
 
   async function autoCopyResult(armored) {
     if (!autoCopy) return ''
     try {
       await SetClipboardText(armored)
       return ' — copied to clipboard'
-    } catch { return '' }
+    } catch (e) { return ` — copying failed: ${e}` }
   }
 
   function setStatus(label) {
@@ -138,18 +139,12 @@
       const key = allKeys.find(k => k.Fingerprint === matchFp)
       if (!key) { error = 'No matching private key found for this message.'; return }
 
-      let pp
-      if (await HasCachedPassphrase(matchFp)) {
-        pp = await GetCachedPassphrase(matchFp)
-      } else {
-        passphraseConfirmLabel = 'Decrypt'
-        pp = await askPassphrase(key.Email || key.PrimaryUID)
-        if (pp === null) return
-      }
+      const passphrase = await passphrasePrompt.askUnlessCached(matchFp, key.Email || key.PrimaryUID, 'Decrypt')
+      if (passphrase === null) return
 
-      const result = await DecryptText(text, matchFp, pp, false)
+      const result = await DecryptText(text, matchFp, passphrase, false)
       if (result.Error) { error = result.Error; return }
-      await CachePassphrase(matchFp, pp)
+      await CachePassphrase(matchFp, passphrase)
       prevText = text
       text = result.Plaintext
       if (result.SignedBy) text += `\n\n[Signed by: ${result.SignedBy}]`
@@ -168,18 +163,12 @@
     const original = text
     loading = true; error = ''; verifyResult = null; verifiedText = null
     try {
-      let pp
-      if (await HasCachedPassphrase(signingFp)) {
-        pp = await GetCachedPassphrase(signingFp)
-      } else {
-        passphraseConfirmLabel = 'Sign'
-        pp = await askPassphrase(keyLabel || 'Signing key')
-        if (pp === null) return
-      }
-      const result = await SignText(text, signingFp, pp)
+      const passphrase = await passphrasePrompt.askUnlessCached(signingFp, keyLabel || 'Signing key', 'Sign')
+      if (passphrase === null) return
+      const result = await SignText(text, signingFp, passphrase)
       if (result.Error) { error = result.Error }
       else {
-        if (pp) await CachePassphrase(signingFp, pp)
+        if (passphrase) await CachePassphrase(signingFp, passphrase)
         prevText = original; text = result.Armored
         setStatus('Signed' + await autoCopyResult(result.Armored))
       }
@@ -206,14 +195,14 @@
       if (copyTimer) clearTimeout(copyTimer)
       copyFeedback = true
       copyTimer = setTimeout(() => (copyFeedback = false), 1500)
-    } catch {}
+    } catch (e) { error = String(e) }
   }
 
   async function handlePaste() {
     try {
       const t = await ReadClipboard()
       if (t?.trim()) text = t
-    } catch {}
+    } catch (e) { error = String(e) }
   }
 
   function undo() {
@@ -231,31 +220,11 @@
     if (copyTimer) clearTimeout(copyTimer); copyFeedback = false
   }
 
-  function askPassphrase(label) {
-    return new Promise(resolve => {
-      passphraseKeyLabel = label
-      passphraseResolve = resolve
-      showPassphraseModal = true
-    })
-  }
-
   function onRecipientsConfirm(e) {
     selectedFingerprints = e.detail.fingerprints
     showRecipientModal = false
     if (!text.trim() || !selectedFingerprints.length) return
     doEncrypt()
-  }
-
-  function onPassphraseConfirm(e) {
-    showPassphraseModal = false
-    passphraseResolve?.(e.detail.passphrase)
-    passphraseResolve = null
-  }
-
-  function onPassphraseClose() {
-    showPassphraseModal = false
-    passphraseResolve?.(null)
-    passphraseResolve = null
   }
 
   function openImportFromText() {
@@ -266,9 +235,7 @@
   function onImportDone() {
     showImportModal = false
     clearAll()
-    ListKeys().then(keys => {
-      privateKeys = keys.filter(k => k.IsPrivate)
-    }).catch(() => {})
+    loadPrivateKeys()
   }
 
   function onImportClose() {
@@ -442,14 +409,7 @@
   bind:selectedFingerprints
   on:confirm={onRecipientsConfirm}
 />
-<PassphraseModal
-  bind:open={showPassphraseModal}
-  keyLabel={passphraseKeyLabel}
-  confirmLabel={passphraseConfirmLabel}
-  allowEmpty={true}
-  on:confirm={onPassphraseConfirm}
-  on:close={onPassphraseClose}
-/>
+<PassphrasePrompt bind:this={passphrasePrompt} />
 <SignModal
   bind:open={showSignModal}
   on:confirm={onSignConfirm}

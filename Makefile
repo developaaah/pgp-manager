@@ -29,8 +29,6 @@ dev:
 clean:
 	rm -rf $(BINDIR) build/bin
 
-
-# macOS
 darwin: darwin-arm64
 
 darwin-arm64:
@@ -49,8 +47,6 @@ darwin-amd64:
 	rm -rf "$(BINDIR)/darwin-amd64/$(BUNDLE)"
 	mv "build/bin/$(BUNDLE)" "$(BINDIR)/darwin-amd64/"
 
-
-# macOS release DMGs
 dmg: dmg-arm64 dmg-amd64
 
 dmg-arm64: darwin-arm64
@@ -59,8 +55,6 @@ dmg-arm64: darwin-arm64
 dmg-amd64: darwin-amd64
 	build/dmg/create-dmg.sh "$(BINDIR)/darwin-amd64/$(BUNDLE)" "$(BINDIR)/$(RELEASE_NAME)_mac_intel_$(VERSION).dmg"
 
-
-# Windows
 patch-wails-version:
 	python3 -c "import json; f='wails.json'; d=json.load(open(f)); d['info']['productVersion']='$(PLIST_VERSION)'; open(f,'w').write(json.dumps(d,indent=2,ensure_ascii=False)+'\n')"
 
@@ -76,8 +70,6 @@ windows-386: patch-wails-version
 	@mkdir -p $(BINDIR)
 	mv build/bin/$(BIN_NAME)*.exe "$(BINDIR)/$(RELEASE_NAME)_windows_32bit_$(VERSION).exe"
 
-
-# Linux (Docker)
 docker_platform = linux/$(if $(filter arm,$(1)),arm/v7,$(1))
 
 # $(1) = output filename  $(2) = docker/Go arch
@@ -110,8 +102,6 @@ linux-386: frontend-dist
 frontend-dist:
 	cd frontend && yarn install --frozen-lockfile && yarn build
 
-
-# Linux packages (.deb + .rpm)
 pkg: pkg-amd64 pkg-arm64 pkg-386
 
 pkg-amd64: linux-amd64

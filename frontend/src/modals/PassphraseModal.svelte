@@ -1,5 +1,6 @@
 <script>
   import { createEventDispatcher } from 'svelte'
+  import { modalDialog } from '../lib/modalDialog.js'
 
   export let open = false
   export let keyLabel = ''
@@ -9,12 +10,6 @@
   const dispatch = createEventDispatcher()
 
   let passphrase = ''
-  let inputEl
-  let error = ''
-
-  export function setError(msg) {
-    error = msg
-  }
 
   function confirm() {
     if (!allowEmpty && !passphrase) return
@@ -23,7 +18,6 @@
 
   function close() {
     passphrase = ''
-    error = ''
     open = false
     dispatch('close')
   }
@@ -33,24 +27,12 @@
     if (e.key === 'Enter' && !e.isComposing) confirm()
   }
 
-  function dialogAction(node) {
-    node.showModal()
-    const onNativeClose = () => close()
-    node.addEventListener('close', onNativeClose)
-    return {
-      destroy() {
-        node.removeEventListener('close', onNativeClose)
-        if (node.open) node.close()
-      }
-    }
-  }
-
-  $: if (open) { error = ''; passphrase = '' }
+  $: if (open) passphrase = ''
 </script>
 
 {#if open}
 <dialog
-  use:dialogAction
+  use:modalDialog={close}
   on:keydown={handleKeydown}
   class="rounded-[12px] overflow-hidden
          bg-pgp-elevated border border-pgp-border
@@ -75,21 +57,16 @@
     </label>
     <input
       id="passphrase-input"
-      bind:this={inputEl}
       bind:value={passphrase}
       type="password"
       placeholder="Enter passphrase…"
       autocomplete="current-password"
       autofocus
       class="w-full h-9 px-3 rounded-[7px] text-[13px]
-             bg-pgp-field border
-             {error ? 'border-red-500/50' : 'border-pgp-field-border'}
+             bg-pgp-field border border-pgp-field-border
              text-pgp-text placeholder:text-pgp-text-4
              focus:outline-none focus:border-pgp-accent/60"
     />
-    {#if error}
-      <p class="mt-2 text-[12px] text-red-500">{error}</p>
-    {/if}
   </div>
 
   <div class="flex justify-end gap-2 px-6 pb-5">

@@ -8,7 +8,6 @@ import (
 	"os/exec"
 )
 
-// linuxNotifier sends notifications via notify-send (libnotify).
 type linuxNotifier struct{}
 
 func newPlatformNotifier() Notifier {
@@ -16,7 +15,7 @@ func newPlatformNotifier() Notifier {
 }
 
 func (n *linuxNotifier) RequestPermission(_ context.Context) error {
-	return nil // Linux does not require explicit notification permission.
+	return nil
 }
 
 func (n *linuxNotifier) ShowInfo(ctx context.Context, title, body string) error {

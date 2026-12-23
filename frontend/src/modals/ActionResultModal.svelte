@@ -1,5 +1,6 @@
 <script>
   import { createEventDispatcher } from 'svelte'
+  import { modalDialog } from '../lib/modalDialog.js'
 
   export let open = false
   export let action = ''
@@ -38,23 +39,11 @@
       copied = true
       clearTimeout(copyTimer)
       copyTimer = setTimeout(() => { copied = false }, 2000)
-    } catch {}
+    } catch (e) { console.error('Copying the result failed', e) }
   }
 
   function handleKeydown(e) {
     if (e.key === 'Escape') { e.preventDefault(); close() }
-  }
-
-  function dialogAction(node) {
-    node.showModal()
-    const onNativeClose = () => close()
-    node.addEventListener('close', onNativeClose)
-    return {
-      destroy() {
-        node.removeEventListener('close', onNativeClose)
-        if (node.open) node.close()
-      }
-    }
   }
 
   $: if (open) { copied = false }
@@ -62,7 +51,7 @@
 
 {#if open}
 <dialog
-  use:dialogAction
+  use:modalDialog={close}
   on:keydown={handleKeydown}
   class="rounded-[12px] overflow-hidden
          bg-pgp-elevated border border-pgp-border

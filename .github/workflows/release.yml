@@ -11,9 +11,10 @@ permissions:
 env:
   GO_VERSION: "1.26"
   NODE_VERSION: "24"
+  # Must match github.com/wailsapp/wails/v2 in go.mod.
+  WAILS_VERSION: "v2.12.0"
 
 jobs:
-  # macOS: arm64 + amd64 DMGs
   macos:
     runs-on: macos-latest
     steps:
@@ -28,7 +29,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
 
       - name: Install Wails CLI
-        run: go install github.com/wailsapp/wails/v2/cmd/wails@latest
+        run: go install github.com/wailsapp/wails/v2/cmd/wails@${{ env.WAILS_VERSION }}
 
       - name: Build DMGs (Apple Silicon + Intel)
         run: make dmg-arm64 dmg-amd64 VERSION=${{ github.ref_name }}
@@ -39,7 +40,6 @@ jobs:
           path: bin/PGP-Manager_mac_*.dmg
           if-no-files-found: error
 
-  # Linux: amd64 + 386 (Docker, native on the amd64 runner)
   linux:
     runs-on: ubuntu-latest
     steps:
@@ -60,7 +60,6 @@ jobs:
             bin/PGP-Manager_linux_32bit_*
           if-no-files-found: error
 
-  # Linux: arm64 (native ARM runner)
   linux-arm:
     runs-on: ubuntu-24.04-arm
     steps:
@@ -79,7 +78,6 @@ jobs:
           path: bin/PGP-Manager_linux_arm_*
           if-no-files-found: error
 
-  # Windows: 64bit + 32bit
   windows:
     runs-on: windows-latest
     steps:
@@ -94,7 +92,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
 
       - name: Install Wails CLI
-        run: go install github.com/wailsapp/wails/v2/cmd/wails@latest
+        run: go install github.com/wailsapp/wails/v2/cmd/wails@${{ env.WAILS_VERSION }}
 
       - name: Build windows_64bit + windows_32bit
         shell: bash
@@ -106,7 +104,6 @@ jobs:
           path: bin/PGP-Manager_windows_*.exe
           if-no-files-found: error
 
-  # Linux packages (.deb + .rpm)
   packages:
     needs: [linux, linux-arm]
     runs-on: ubuntu-latest

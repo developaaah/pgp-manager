@@ -1,7 +1,5 @@
 //go:build linux
 
-// Package install manages the system-wide installation of PGP Manager
-// (macOS: copy the app bundle to /Applications, Linux: desktop entry).
 package install
 
 import (
@@ -37,12 +35,10 @@ func iconPath() (string, error) {
 	return filepath.Join(data, "icons", "pgp-manager.png"), nil
 }
 
-// Supported reports whether a system-wide install is possible.
 func Supported() bool {
 	return true
 }
 
-// Installed reports whether the desktop entry exists.
 func Installed() bool {
 	path, err := desktopPath()
 	if err != nil {
@@ -52,9 +48,6 @@ func Installed() bool {
 	return err == nil
 }
 
-// Install writes the application icon and a desktop entry pointing at the
-// currently running executable, making the app appear in application
-// launchers and registering the pgp-manager:// URL scheme.
 func Install(icon []byte) error {
 	exe, err := os.Executable()
 	if err != nil {

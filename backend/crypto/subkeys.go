@@ -12,11 +12,6 @@ import (
 	pgpcrypto "github.com/ProtonMail/gopenpgp/v3/crypto"
 )
 
-// AddSubkey generates a new signing or encryption subkey for an existing private key
-// and returns the complete updated armored key.
-//
-// subkeyType: "sign" | "encrypt"
-// expiryYears: 0 = no expiry
 func AddSubkey(armoredPrivKey, subkeyType, passphrase string, expiryYears int) (string, error) {
 	entities, err := openpgp2.ReadArmoredKeyRing(strings.NewReader(armoredPrivKey))
 	if err != nil {
@@ -27,7 +22,6 @@ func AddSubkey(armoredPrivKey, subkeyType, passphrase string, expiryYears int) (
 	}
 	entity := entities[0]
 
-	// Decrypt private keys (no-op if key has no passphrase).
 	if err := entity.DecryptPrivateKeys([]byte(passphrase)); err != nil {
 		return "", fmt.Errorf("subkeys: unlock: %w", err)
 	}
@@ -47,11 +41,9 @@ func AddSubkey(armoredPrivKey, subkeyType, passphrase string, expiryYears int) (
 		return "", fmt.Errorf("subkeys: unknown subkey type %q", subkeyType)
 	}
 
-	// Serialize while keys are still unlocked, then re-lock via gopenpgp.
 	return serializeEntityArmored(entity, passphrase)
 }
 
-// RevokeSubkey revokes a subkey of an existing private key and returns the updated armored key.
 func RevokeSubkey(armoredPrivKey, subkeyFingerprint, passphrase string) (string, error) {
 	entities, err := openpgp2.ReadArmoredKeyRing(strings.NewReader(armoredPrivKey))
 	if err != nil {
@@ -84,32 +76,26 @@ func RevokeSubkey(armoredPrivKey, subkeyFingerprint, passphrase string) (string,
 	return serializeEntityArmored(entity, passphrase)
 }
 
-// serializeEntityArmored writes the entity (with unlocked keys) to an ASCII-armored
-// PGP key block. SerializePrivate re-signs all identity/subkey bindings, so the
-// entity's private keys must be unlocked before calling.
-// After serialization the result is re-parsed and optionally re-locked via gopenpgp.
+// serializeEntityArmored needs unlocked keys, because SerializePrivate re-signs
+// all identity and subkey bindings.
 func serializeEntityArmored(entity *openpgp2.Entity, passphrase string) (string, error) {
-	// Serialize binary PGP packets while keys are still unlocked.
-	var binBuf bytes.Buffer
-	if err := entity.SerializePrivate(&binBuf, nil); err != nil {
+	var packets bytes.Buffer
+	if err := entity.SerializePrivate(&packets, nil); err != nil {
 		return "", fmt.Errorf("subkeys: serialize: %w", err)
 	}
 
-	// Wrap in ASCII armor.
 	var armoredBuf bytes.Buffer
-	aw, err := armor.Encode(&armoredBuf, "PGP PRIVATE KEY BLOCK", nil)
+	armorWriter, err := armor.Encode(&armoredBuf, "PGP PRIVATE KEY BLOCK", nil)
 	if err != nil {
 		return "", fmt.Errorf("subkeys: armor encode: %w", err)
 	}
-	if _, err := aw.Write(binBuf.Bytes()); err != nil {
-		aw.Close()
+	if _, err := armorWriter.Write(packets.Bytes()); err != nil {
 		return "", fmt.Errorf("subkeys: armor write: %w", err)
 	}
-	if err := aw.Close(); err != nil {
+	if err := armorWriter.Close(); err != nil {
 		return "", fmt.Errorf("subkeys: armor close: %w", err)
 	}
 
-	// Re-parse and re-lock with gopenpgp if a passphrase was supplied.
 	key, err := pgpcrypto.NewKeyFromArmored(armoredBuf.String())
 	if err != nil {
 		return "", fmt.Errorf("subkeys: re-parse: %w", err)
@@ -123,7 +109,6 @@ func serializeEntityArmored(entity *openpgp2.Entity, passphrase string) (string,
 	return key.Armor()
 }
 
-// buildSubkeyConfig returns a packet.Config for subkey generation with the given expiry.
 func buildSubkeyConfig(expiryYears int) *packet.Config {
 	cfg := &packet.Config{
 		Algorithm: packet.PubKeyAlgoRSA,

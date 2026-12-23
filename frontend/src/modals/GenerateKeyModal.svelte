@@ -1,6 +1,7 @@
 <script>
   import { createEventDispatcher } from 'svelte'
   import { GenerateKey } from '../../wailsjs/go/main/App'
+  import { modalDialog } from '../lib/modalDialog.js'
 
   export let open = false
 
@@ -53,23 +54,11 @@
     if (e.key === 'Escape') { e.preventDefault(); close() }
     if (e.key === 'Enter' && !e.isComposing && canGenerate) handleGenerate()
   }
-
-  function dialogAction(node) {
-    node.showModal()
-    const onNativeClose = () => close()
-    node.addEventListener('close', onNativeClose)
-    return {
-      destroy() {
-        node.removeEventListener('close', onNativeClose)
-        if (node.open) node.close()
-      }
-    }
-  }
 </script>
 
 {#if open}
 <dialog
-  use:dialogAction
+  use:modalDialog={close}
   on:keydown={handleKeydown}
   class="rounded-[12px] overflow-hidden
          bg-pgp-elevated border border-pgp-border

@@ -1,7 +1,6 @@
 //go:build windows || linux
 
-// Package tray provides the Windows/Linux system tray via fyne.io/systray.
-// (macOS uses a native NSStatusItem — see platform_bridge_darwin.m.)
+// Package tray is not used on macOS, see platform_bridge_darwin.m.
 package tray
 
 import (
@@ -12,7 +11,7 @@ import (
 	"github.com/developaaah/pgp-manager/backend/tray/icons"
 )
 
-// Clipboard kinds — mirror the values used by the clipboard monitor.
+// Values mirror app_clipboard.go.
 const (
 	KindNone    = 0
 	KindText    = 1
@@ -31,9 +30,6 @@ var (
 	lastKind  = KindNone
 )
 
-// Run starts the system tray in a background goroutine. onAction receives
-// the tray menu actions ("open", "encrypt-clipboard", "decrypt-clipboard",
-// "sign-clipboard", "verify-clipboard", "import-clipboard", "quit").
 func Run(onAction func(action string)) {
 	go systray.Run(func() {
 		if runtime.GOOS == "windows" {
@@ -77,8 +73,6 @@ func Run(onAction func(action string)) {
 	}, nil)
 }
 
-// SetClipboardKind shows only the clipboard actions that apply to the
-// current clipboard content.
 func SetClipboardKind(kind int) {
 	mu.Lock()
 	defer mu.Unlock()

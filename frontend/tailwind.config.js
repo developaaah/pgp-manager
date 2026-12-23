@@ -5,7 +5,6 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        // Matches l8/layereig-ht theme
         sans:    ['SF Pro Text', 'Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'],
         display: ['SF Pro Display', 'Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'],
         mono:    ['SF Mono', 'ui-monospace', 'Menlo', 'Monaco', 'Consolas', 'monospace'],

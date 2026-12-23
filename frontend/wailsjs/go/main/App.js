@@ -38,10 +38,6 @@ export function DecryptFile(arg1, arg2, arg3) {
   return window['go']['main']['App']['DecryptFile'](arg1, arg2, arg3);
 }
 
-export function DecryptFileWithOutput(arg1, arg2, arg3, arg4) {
-  return window['go']['main']['App']['DecryptFileWithOutput'](arg1, arg2, arg3, arg4);
-}
-
 export function DecryptText(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['DecryptText'](arg1, arg2, arg3, arg4);
 }
@@ -58,16 +54,8 @@ export function EncryptFile(arg1, arg2, arg3) {
   return window['go']['main']['App']['EncryptFile'](arg1, arg2, arg3);
 }
 
-export function EncryptFileWithOutput(arg1, arg2, arg3, arg4) {
-  return window['go']['main']['App']['EncryptFileWithOutput'](arg1, arg2, arg3, arg4);
-}
-
 export function EncryptText(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['EncryptText'](arg1, arg2, arg3, arg4);
-}
-
-export function ExportKey(arg1) {
-  return window['go']['main']['App']['ExportKey'](arg1);
 }
 
 export function ExportKeyToFile(arg1) {
@@ -120,10 +108,6 @@ export function HasCachedPassphrase(arg1) {
 
 export function ImportFromKeyserver(arg1, arg2) {
   return window['go']['main']['App']['ImportFromKeyserver'](arg1, arg2);
-}
-
-export function ImportKey(arg1) {
-  return window['go']['main']['App']['ImportKey'](arg1);
 }
 
 export function ImportMultipleKeys(arg1) {
@@ -228,16 +212,4 @@ export function UninstallContextMenu() {
 
 export function VerifyText(arg1) {
   return window['go']['main']['App']['VerifyText'](arg1);
-}
-
-export function WindowClose() {
-  return window['go']['main']['App']['WindowClose']();
-}
-
-export function WindowMaximise() {
-  return window['go']['main']['App']['WindowMaximise']();
-}
-
-export function WindowMinimise() {
-  return window['go']['main']['App']['WindowMinimise']();
 }

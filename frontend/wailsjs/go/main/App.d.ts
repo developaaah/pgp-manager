@@ -20,8 +20,6 @@ export function ContextMenuSupported():Promise<boolean>;
 
 export function DecryptFile(arg1:string,arg2:string,arg3:string):Promise<model.FileResult>;
 
-export function DecryptFileWithOutput(arg1:string,arg2:string,arg3:string,arg4:string):Promise<model.FileResult>;
-
 export function DecryptText(arg1:string,arg2:string,arg3:string,arg4:boolean):Promise<model.DecryptResult>;
 
 export function DefaultConfigDir():Promise<string>;
@@ -30,11 +28,7 @@ export function DeleteKey(arg1:string):Promise<void>;
 
 export function EncryptFile(arg1:string,arg2:Array<string>,arg3:string):Promise<model.FileResult>;
 
-export function EncryptFileWithOutput(arg1:string,arg2:Array<string>,arg3:string,arg4:string):Promise<model.FileResult>;
-
 export function EncryptText(arg1:string,arg2:Array<string>,arg3:string,arg4:string):Promise<model.EncryptResult>;
-
-export function ExportKey(arg1:string):Promise<string>;
 
 export function ExportKeyToFile(arg1:string):Promise<void>;
 
@@ -61,8 +55,6 @@ export function GetPublicKey(arg1:string):Promise<string>;
 export function HasCachedPassphrase(arg1:string):Promise<boolean>;
 
 export function ImportFromKeyserver(arg1:string,arg2:string):Promise<void>;
-
-export function ImportKey(arg1:string):Promise<void>;
 
 export function ImportMultipleKeys(arg1:string):Promise<model.MultiImportResult>;
 
@@ -115,9 +107,3 @@ export function StartKeyserverSearch(arg1:string,arg2:string):Promise<void>;
 export function UninstallContextMenu():Promise<void>;
 
 export function VerifyText(arg1:string):Promise<model.VerifyResult>;
-
-export function WindowClose():Promise<void>;
-
-export function WindowMaximise():Promise<void>;
-
-export function WindowMinimise():Promise<void>;

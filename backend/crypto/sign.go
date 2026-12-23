@@ -1,6 +1,7 @@
 package crypto
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -12,34 +13,13 @@ import (
 	"github.com/developaaah/pgp-manager/backend/model"
 )
 
-// SignText signs plaintext and returns a PGP SIGNED MESSAGE (cleartext signature).
-// The original text remains readable; only the detached signature block is added.
 func SignText(store *keystore.Store, plaintext, fingerprint, passphrase string) model.SignResult {
-	armored, err := store.GetArmored(fingerprint)
+	signingKey, err := unlockedPrivateKey(store, fingerprint, passphrase)
 	if err != nil {
-		return model.SignResult{Error: fmt.Errorf("keystore: %w", err).Error()}
+		return model.SignResult{Error: err.Error()}
 	}
 
-	key, err := crypto.NewKeyFromArmored(armored)
-	if err != nil {
-		return model.SignResult{Error: fmt.Errorf("parse key: %w", err).Error()}
-	}
-
-	locked, err := key.IsLocked()
-	if err != nil {
-		return model.SignResult{Error: fmt.Errorf("inspect key: %w", err).Error()}
-	}
-	var unlockedKey *crypto.Key
-	if locked {
-		unlockedKey, err = key.Unlock([]byte(passphrase))
-		if err != nil {
-			return model.SignResult{Error: fmt.Errorf("unlock key: %w", err).Error()}
-		}
-	} else {
-		unlockedKey = key
-	}
-
-	signingKeyRing, err := crypto.NewKeyRing(unlockedKey)
+	signingKeyRing, err := crypto.NewKeyRing(signingKey)
 	if err != nil {
 		return model.SignResult{Error: fmt.Errorf("create key ring: %w", err).Error()}
 	}
@@ -50,9 +30,7 @@ func SignText(store *keystore.Store, plaintext, fingerprint, passphrase string) 
 		return model.SignResult{Error: fmt.Errorf("create sign handle: %w", err).Error()}
 	}
 
-	// SignCleartext produces -----BEGIN PGP SIGNED MESSAGE----- with the
-	// plaintext readable inline. Sign(..., Armor) produces a PGP MESSAGE
-	// (opaque binary), which looks identical to encrypted output.
+	// Sign would produce an opaque PGP MESSAGE that looks like encrypted output.
 	signedBytes, err := signHandle.SignCleartext([]byte(plaintext))
 	if err != nil {
 		return model.SignResult{Error: fmt.Errorf("sign: %w", err).Error()}
@@ -61,9 +39,6 @@ func SignText(store *keystore.Store, plaintext, fingerprint, passphrase string) 
 	return model.SignResult{Armored: string(signedBytes)}
 }
 
-// VerifyText verifies a PGP-signed message against all keys in the keystore.
-// Handles both cleartext (-----BEGIN PGP SIGNED MESSAGE-----) and
-// inline (-----BEGIN PGP MESSAGE-----) signatures.
 func VerifyText(store *keystore.Store, signed string) model.VerifyResult {
 	keys, err := store.List()
 	if err != nil {
@@ -73,79 +48,16 @@ func VerifyText(store *keystore.Store, signed string) model.VerifyResult {
 	isCleartext := strings.HasPrefix(strings.TrimSpace(signed), "-----BEGIN PGP SIGNED MESSAGE")
 
 	for _, k := range keys {
-		armored, err := store.GetArmored(k.Fingerprint)
+		signedBy, err := verifyWithKey(store, k.Fingerprint, []byte(signed), isCleartext)
 		if err != nil {
+			slog.Debug("signature does not match key", "fingerprint", k.Fingerprint, "error", err)
 			continue
 		}
-
-		key, err := crypto.NewKeyFromArmored(armored)
-		if err != nil {
-			continue
-		}
-		if key.IsPrivate() {
-			key, err = key.ToPublic()
-			if err != nil {
-				continue
-			}
-		}
-
-		keyRing, err := crypto.NewKeyRing(key)
-		if err != nil {
-			continue
-		}
-
-		pgpHandle := crypto.PGPWithProfile(profile.RFC4880())
-		verifyHandle, err := pgpHandle.Verify().VerificationKeys(keyRing).New()
-		if err != nil {
-			continue
-		}
-
-		var signedBy string
-		var verified bool
-
-		if isCleartext {
-			result, err := verifyHandle.VerifyCleartext([]byte(signed))
-			if err != nil {
-				slog.Debug("cleartext verify error", "fingerprint", k.Fingerprint, "error", err)
-				continue
-			}
-			if result.SignatureError() != nil || len(result.Signatures) == 0 {
-				continue
-			}
-			verified = true
-			if result.Signatures[0].SignedBy != nil {
-				signedBy = result.Signatures[0].SignedBy.GetFingerprint()
-			} else {
-				signedBy = k.Fingerprint
-			}
-		} else {
-			result, err := verifyHandle.VerifyInline([]byte(signed), crypto.Armor)
-			if err != nil {
-				slog.Debug("inline verify error", "fingerprint", k.Fingerprint, "error", err)
-				continue
-			}
-			if result == nil {
-				continue
-			}
-			sigErr := result.VerifyResult.SignatureError()
-			if sigErr != nil || len(result.VerifyResult.Signatures) == 0 {
-				continue
-			}
-			verified = true
-			if result.VerifyResult.Signatures[0].SignedBy != nil {
-				signedBy = result.VerifyResult.Signatures[0].SignedBy.GetFingerprint()
-			} else {
-				signedBy = k.Fingerprint
-			}
-		}
-
-		if verified {
-			return model.VerifyResult{
-				Valid:    true,
-				SignedBy: signedBy,
-				UID:      k.PrimaryUID,
-				Email:    k.Email,
-			}
+		return model.VerifyResult{
+			Valid:    true,
+			SignedBy: signedBy,
+			UID:      k.PrimaryUID,
+			Email:    k.Email,
 		}
 	}
 
@@ -155,10 +67,58 @@ func VerifyText(store *keystore.Store, signed string) model.VerifyResult {
 	}
 }
 
-// SignFile reads the file at inputPath, signs it using the private key
-// identified by fingerprint and passphrase, and writes the cleartext-signed
-// output to outputPth (or inputPath + ".asc" if outputPth is empty).
-func SignFile(store *keystore.Store, inputPath, outputPth, fingerprint, passphrase string) model.SignResult {
+func verifyWithKey(store *keystore.Store, fingerprint string, signed []byte, isCleartext bool) (string, error) {
+	armored, err := store.GetArmored(fingerprint)
+	if err != nil {
+		return "", err
+	}
+	key, err := crypto.NewKeyFromArmored(armored)
+	if err != nil {
+		return "", fmt.Errorf("parse key: %w", err)
+	}
+	if key.IsPrivate() {
+		key, err = key.ToPublic()
+		if err != nil {
+			return "", fmt.Errorf("extract public key: %w", err)
+		}
+	}
+	verifyHandle, err := crypto.PGPWithProfile(profile.RFC4880()).Verify().VerificationKey(key).New()
+	if err != nil {
+		return "", fmt.Errorf("create verify handle: %w", err)
+	}
+
+	result, err := verifyMessage(verifyHandle, signed, isCleartext)
+	if err != nil {
+		return "", err
+	}
+	if err := result.SignatureError(); err != nil {
+		return "", err
+	}
+	if len(result.Signatures) == 0 {
+		return "", errors.New("message is not signed")
+	}
+	if signer := result.Signatures[0].SignedBy; signer != nil {
+		return signer.GetFingerprint(), nil
+	}
+	return fingerprint, nil
+}
+
+func verifyMessage(verifyHandle crypto.PGPVerify, signed []byte, isCleartext bool) (*crypto.VerifyResult, error) {
+	if isCleartext {
+		result, err := verifyHandle.VerifyCleartext(signed)
+		if err != nil {
+			return nil, fmt.Errorf("verify cleartext: %w", err)
+		}
+		return &result.VerifyResult, nil
+	}
+	result, err := verifyHandle.VerifyInline(signed, crypto.Armor)
+	if err != nil {
+		return nil, fmt.Errorf("verify inline: %w", err)
+	}
+	return &result.VerifyResult, nil
+}
+
+func SignFile(store *keystore.Store, inputPath, outputPath, fingerprint, passphrase string) model.SignResult {
 	data, err := os.ReadFile(inputPath)
 	if err != nil {
 		return model.SignResult{Error: fmt.Errorf("read input: %w", err).Error()}
@@ -167,17 +127,15 @@ func SignFile(store *keystore.Store, inputPath, outputPth, fingerprint, passphra
 	if result.Error != "" {
 		return result
 	}
-	if outputPth == "" {
-		outputPth = inputPath + ".asc"
+	if outputPath == "" {
+		outputPath = inputPath + ".asc"
 	}
-	if err := os.WriteFile(outputPth, []byte(result.Armored), 0644); err != nil {
+	if err := os.WriteFile(outputPath, []byte(result.Armored), 0644); err != nil {
 		return model.SignResult{Error: fmt.Errorf("write output: %w", err).Error()}
 	}
-	return model.SignResult{Armored: result.Armored, OutputPath: outputPth}
+	return model.SignResult{Armored: result.Armored, OutputPath: outputPath}
 }
 
-// VerifyFile reads the file at inputPath and verifies its PGP signature
-// against all keys in the keystore.
 func VerifyFile(store *keystore.Store, inputPath string) model.VerifyResult {
 	data, err := os.ReadFile(inputPath)
 	if err != nil {

@@ -12,9 +12,6 @@ import (
 	"github.com/developaaah/pgp-manager/backend/keystore"
 )
 
-// GenerateKey creates a new PGP key pair and imports it into the store.
-// keyType: "rsa2048", "rsa3072" (default), "rsa4096", "ed25519".
-// expiryYears: "0" = no expiry, "1".."n" = expires in n years (0 secs = no expiry).
 func GenerateKey(ks *keystore.Store, pgpHandle *pgpcrypto.PGPHandle, name, email, passphrase, keyType, expiryYears string) error {
 	var key *pgpcrypto.Key
 	var err error
@@ -31,7 +28,7 @@ func GenerateKey(ks *keystore.Store, pgpHandle *pgpcrypto.PGPHandle, name, email
 		key, err = pgpHandle.KeyGeneration().
 			OverrideProfileAlgorithm(pgpcrypto.KeyGenerationCurve25519Legacy).
 			AddUserId(name, email).Lifetime(lifetimeSecs).New().GenerateKey()
-	default: // "rsa3072" or ""
+	default:
 		key, err = pgpHandle.KeyGeneration().AddUserId(name, email).Lifetime(lifetimeSecs).New().GenerateKey()
 	}
 
@@ -61,8 +58,6 @@ func GenerateKey(ks *keystore.Store, pgpHandle *pgpcrypto.PGPHandle, name, email
 	return nil
 }
 
-// expiryToSecs converts a year-count string ("0", "1", "2", …) to seconds.
-// "0" or empty returns 0 (no expiry).
 func expiryToSecs(years string) int32 {
 	n, _ := strconv.Atoi(years)
 	if n <= 0 {

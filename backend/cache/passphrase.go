@@ -11,15 +11,12 @@ type entry struct {
 	expiresAt  time.Time
 }
 
-// PassphraseCache is an in-memory TTL cache for PGP key passphrases.
 type PassphraseCache struct {
 	mu      sync.Mutex
 	entries map[string]*entry
 	ttl     time.Duration
 }
 
-// NewPassphraseCache creates a new cache with the given TTL.
-// The background eviction goroutine is controlled by ctx.
 func NewPassphraseCache(ctx context.Context, ttl time.Duration) *PassphraseCache {
 	c := &PassphraseCache{
 		entries: make(map[string]*entry),
@@ -29,7 +26,6 @@ func NewPassphraseCache(ctx context.Context, ttl time.Duration) *PassphraseCache
 	return c
 }
 
-// Set stores a passphrase for the given fingerprint.
 func (c *PassphraseCache) Set(fingerprint, passphrase string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -39,7 +35,6 @@ func (c *PassphraseCache) Set(fingerprint, passphrase string) {
 	}
 }
 
-// Get retrieves a passphrase for the given fingerprint, or empty string if not found.
 func (c *PassphraseCache) Get(fingerprint string) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -54,7 +49,6 @@ func (c *PassphraseCache) Get(fingerprint string) string {
 	return e.passphrase
 }
 
-// Has returns true if a non-expired entry exists for the given fingerprint.
 func (c *PassphraseCache) Has(fingerprint string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -69,15 +63,12 @@ func (c *PassphraseCache) Has(fingerprint string) bool {
 	return true
 }
 
-// Clear removes all cached entries.
 func (c *PassphraseCache) Clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.entries = make(map[string]*entry)
 }
 
-// evictLoop periodically removes expired entries.
-// Runs until ctx is cancelled.
 func (c *PassphraseCache) evictLoop(ctx context.Context) {
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()

@@ -6,7 +6,8 @@
   } from '../../../wailsjs/go/main/App'
   import { EventsOn, EventsOff } from '../../../wailsjs/runtime/runtime'
   import GenerateKeyModal from '../../modals/GenerateKeyModal.svelte'
-  import PassphraseModal from '../../modals/PassphraseModal.svelte'
+  import PassphrasePrompt from '../../modals/PassphrasePrompt.svelte'
+  import { shortFingerprint } from '../fingerprint.js'
   import AddSubkeyModal from '../../modals/AddSubkeyModal.svelte'
 
   let showGenerateModal = false
@@ -24,17 +25,14 @@
   let search = ''
   let filterType = 'all'
 
-  let showPassphraseModal = false
-  let passphraseKeyLabel = ''
-  let passphraseConfirmLabel = 'Confirm'
-  let passphraseResolve = null
+  let passphrasePrompt
 
   let expandedFp = ''
 
   let copiedFp = ''
   let exportingFp = ''
   let deletingFp = ''
-  let deleteErrors = {}
+  let actionErrors = {}
 
   let showAddSubkeyModal = false
   let addSubkeyTarget = null
@@ -49,7 +47,7 @@
   async function load() {
     loading = true; loadError = ''
     try { keys = await ListKeys() }
-    catch { loadError = 'Could not load keys.' }
+    catch (e) { loadError = `Could not load keys: ${e}` }
     finally { loading = false }
   }
 
@@ -75,11 +73,10 @@
     importing = true; importError = ''; importResults = []
     try {
       if (isPrivateArmored(importText) && keyCount === 1) {
-        passphraseConfirmLabel = 'Import'
-        const pp = await askPassphrase('Private Key')
-        if (pp === null) { importing = false; return }
+        const passphrase = await passphrasePrompt.ask('Private Key', 'Import')
+        if (passphrase === null) { importing = false; return }
         try {
-          await ImportPrivateKey(importText.trim(), pp)
+          await ImportPrivateKey(importText.trim(), passphrase)
         } catch (e) {
           if (!String(e).includes('already in keystore')) {
             importError = String(e)
@@ -118,14 +115,25 @@
       const pub = await GetPublicKey(fp)
       await navigator.clipboard.writeText(pub)
       setTimeout(() => { if (copiedFp === fp) copiedFp = '' }, 2000)
-    } catch { copiedFp = '' }
+    } catch (e) {
+      copiedFp = ''
+      showActionError(fp, e)
+    }
   }
 
   async function handleExport(fp) {
     exportingFp = fp
     try { await ExportKeyToFile(fp) }
-    catch { }
+    catch (e) { showActionError(fp, e) }
     finally { exportingFp = '' }
+  }
+
+  function showActionError(fp, e) {
+    actionErrors = { ...actionErrors, [fp]: String(e) }
+    setTimeout(() => {
+      const { [fp]: _expired, ...remaining } = actionErrors
+      actionErrors = remaining
+    }, 3000)
   }
 
   function startDelete(fp) {
@@ -137,8 +145,7 @@
     deletingFp = ''
     try { await DeleteKey(fp); await load() }
     catch (e) {
-      deleteErrors = { ...deleteErrors, [fp]: String(e) }
-      setTimeout(() => { const c = {...deleteErrors}; delete c[fp]; deleteErrors = c }, 3000)
+      showActionError(fp, e)
     }
   }
 
@@ -150,36 +157,14 @@
   async function handleRevokeSubkey(primaryFp, subkeyFp) {
     revokeConfirmFp = ''
     const key = keys.find(k => k.Fingerprint === primaryFp)
-    passphraseConfirmLabel = 'Revoke'
-    const pp = await askPassphrase(key?.PrimaryUID || key?.Email || primaryFp)
-    if (pp === null) return
+    const passphrase = await passphrasePrompt.ask(key?.PrimaryUID || key?.Email || primaryFp, 'Revoke')
+    if (passphrase === null) return
     try {
-      await RevokeSubkey(primaryFp, subkeyFp, pp)
+      await RevokeSubkey(primaryFp, subkeyFp, passphrase)
       await load()
     } catch (e) {
-      deleteErrors = { ...deleteErrors, [primaryFp]: String(e) }
-      setTimeout(() => { const c = {...deleteErrors}; delete c[primaryFp]; deleteErrors = c }, 3000)
+      showActionError(primaryFp, e)
     }
-  }
-
-  function askPassphrase(label) {
-    return new Promise(resolve => {
-      passphraseKeyLabel = label
-      passphraseResolve = resolve
-      showPassphraseModal = true
-    })
-  }
-
-  function onPassphraseConfirm(e) {
-    showPassphraseModal = false
-    passphraseResolve?.(e.detail.passphrase)
-    passphraseResolve = null
-  }
-
-  function onPassphraseClose() {
-    showPassphraseModal = false
-    passphraseResolve?.(null)
-    passphraseResolve = null
   }
 
   function toggleExpand(fp) {
@@ -191,19 +176,12 @@
     return fp.toUpperCase().match(/.{1,4}/g)?.join(' ') ?? fp.toUpperCase()
   }
 
-  function shortFp(fp) {
-    return fp ? '…' + fp.slice(-8).toUpperCase() : ''
-  }
-
   function fmtDate(d) {
     if (!d) return null
-    try {
-      return new Date(d).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
-    } catch { return null }
+    return new Date(d).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
   }
 </script>
 
-<!-- Header -->
 <div class="px-7 pt-6 pb-4 flex-shrink-0 border-b border-pgp-border flex items-end justify-between">
   <div>
     <h1 class="text-[20px] font-semibold tracking-[-0.025em] text-pgp-text mb-[4px]">My Keys</h1>
@@ -230,7 +208,6 @@
   </div>
 </div>
 
-<!-- Import panel -->
 {#if showImport}
   <div class="px-6 py-4 border-b border-pgp-border flex-shrink-0 flex flex-col gap-3 bg-pgp-fill/30">
     <label for="import-textarea" class="sr-only">Paste PGP key blocks to import</label>
@@ -287,7 +264,6 @@
   </div>
 {/if}
 
-<!-- Search + filter bar -->
 {#if !loading && !loadError && keys.length > 0}
   <div class="px-5 py-3 flex items-center gap-2 border-b border-pgp-border flex-shrink-0">
     <div class="relative flex-1">
@@ -308,7 +284,6 @@
                transition-colors duration-75"
       />
     </div>
-    <!-- Type filter -->
     <div role="group" aria-label="Filter by key type"
          class="flex rounded-btn overflow-hidden border border-pgp-border-strong text-[11px]">
       {#each [['all','All'],['private','Private'],['public','Public']] as [val, label]}
@@ -326,7 +301,6 @@
   </div>
 {/if}
 
-<!-- Key list -->
 <div class="flex-1 overflow-y-auto">
 
   {#if loading}
@@ -356,7 +330,6 @@
         {@const isExpanded = expandedFp === key.Fingerprint}
         {@const created = fmtDate(key.CreatedAt)}
 
-        <!-- Row -->
         <div
           role="button"
           tabindex="0"
@@ -368,10 +341,8 @@
           on:keydown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), toggleExpand(key.Fingerprint))}
         >
 
-          <!-- Main row content -->
           <div class="flex items-center gap-3 py-[10px]">
 
-            <!-- Key type icons -->
             <div aria-hidden="true" class="flex items-center gap-1 flex-shrink-0 w-[35px]">
               <svg xmlns="http://www.w3.org/2000/svg" class="block h-4 w-4 text-blue-500" viewBox="0 0 32 32"><path fill="currentColor" d="M16 2a14 14 0 1 0 14 14A14.016 14.016 0 0 0 16 2M4.02 16.394l1.338.446L7 19.303v1.283a1 1 0 0 0 .293.707L10 24v2.377a11.994 11.994 0 0 1-5.98-9.983M16 28a11.968 11.968 0 0 1-2.572-.285L14 26l1.805-4.512a1 1 0 0 0-.097-.926l-1.411-2.117a1 1 0 0 0-.832-.445h-4.93l-1.248-1.873L9.414 14H11v2h2v-2.734l3.868-6.77l-1.736-.992L14.277 7h-2.742L10.45 5.371A11.861 11.861 0 0 1 20 4.7V8a1 1 0 0 0 1 1h1.465a1 1 0 0 0 .832-.445l.877-1.316A12.033 12.033 0 0 1 26.894 11H22.82a1 1 0 0 0-.98.804l-.723 4.47a1 1 0 0 0 .54 1.055L25 19l.685 4.056A11.98 11.98 0 0 1 16 28"/></svg>
               {#if key.IsPrivate}
@@ -379,7 +350,6 @@
               {/if}
             </div>
 
-            <!-- Identity -->
             <div class="flex-1 min-w-0">
               <div class="flex items-center gap-[6px]">
                 <span class="text-[13px] font-medium text-pgp-text truncate leading-tight">
@@ -399,19 +369,16 @@
               {/if}
             </div>
 
-            <!-- Fingerprint (short) -->
             <span class="text-[11px] font-mono text-pgp-text-4 flex-shrink-0 hidden sm:block">
-              {shortFp(key.Fingerprint)}
+              {shortFingerprint(key.Fingerprint)}
             </span>
 
-            <!-- Created -->
             {#if created}
               <span class="text-[11px] text-pgp-text-4 flex-shrink-0 hidden md:block w-[90px] text-right">
                 {created}
               </span>
             {/if}
 
-            <!-- Expand chevron -->
             <svg
               aria-hidden="true"
               class="w-[14px] h-[14px] text-pgp-text-4 flex-shrink-0 transition-transform duration-150
@@ -421,7 +388,6 @@
             </svg>
           </div>
 
-          <!-- Expanded detail -->
           {#if isExpanded}
             <!-- svelte-ignore a11y-click-events-have-key-events -->
             <div
@@ -429,7 +395,6 @@
               class="pb-3 pl-[38px] flex flex-col gap-3"
               on:click|stopPropagation
             >
-              <!-- Full fingerprint -->
               <div>
                 <p class="text-[10px] font-bold uppercase tracking-[0.06em] text-pgp-text-4 mb-[3px]">
                   Fingerprint
@@ -439,7 +404,6 @@
                 </p>
               </div>
 
-              <!-- Subkeys -->
               {#if key.Subkeys && key.Subkeys.length > 0}
                 <div>
                   <p class="text-[10px] font-bold uppercase tracking-[0.06em] text-pgp-text-4 mb-[6px]">
@@ -450,7 +414,6 @@
                       <div class="flex items-center gap-2 py-[4px] px-3 rounded-[6px]
                                    bg-pgp-field/40 border border-pgp-border
                                    {sub.IsRevoked ? 'opacity-50' : ''}">
-                        <!-- Usage badges -->
                         <div class="flex gap-[3px] flex-shrink-0">
                           {#if sub.Usage?.includes('sign')}
                             <span aria-label="Signing"
@@ -468,19 +431,15 @@
                                      rounded-full bg-purple-500/15 text-purple-500">C</span>
                           {/if}
                         </div>
-                        <!-- Algorithm -->
                         <span class="text-[11px] text-pgp-text-3 flex-shrink-0">{sub.Algorithm}</span>
-                        <!-- Short fingerprint -->
                         <span class="text-[10px] font-mono text-pgp-text-4 flex-shrink-0">
-                          …{sub.Fingerprint?.slice(-8).toUpperCase()}
+                          {shortFingerprint(sub.Fingerprint)}
                         </span>
-                        <!-- Expiry -->
                         {#if sub.ExpiresAt}
                           <span class="text-[10px] text-pgp-text-4 flex-shrink-0">
                             exp. {fmtDate(sub.ExpiresAt)}
                           </span>
                         {/if}
-                        <!-- Revoked badge -->
                         {#if sub.IsRevoked}
                           <span class="ml-auto text-[9px] px-[5px] py-[1px] rounded-full
                                  bg-red-500/15 text-red-500 flex-shrink-0">revoked</span>
@@ -507,7 +466,6 @@
                 </div>
               {/if}
 
-              <!-- Actions -->
               <div class="flex items-center gap-[6px]">
                 <button
                   type="button"
@@ -540,8 +498,8 @@
 
                 <div class="flex-1"></div>
 
-                {#if deleteErrors[key.Fingerprint]}
-                  <span class="text-[11px] text-red-500">{deleteErrors[key.Fingerprint]}</span>
+                {#if actionErrors[key.Fingerprint]}
+                  <span class="text-[11px] text-red-500">{actionErrors[key.Fingerprint]}</span>
                 {:else if deletingFp === key.Fingerprint}
                   <button
                     type="button"
@@ -579,14 +537,7 @@
   on:close={() => (showGenerateModal = false)}
 />
 
-<PassphraseModal
-  bind:open={showPassphraseModal}
-  keyLabel={passphraseKeyLabel}
-  confirmLabel={passphraseConfirmLabel}
-  allowEmpty={true}
-  on:confirm={onPassphraseConfirm}
-  on:close={onPassphraseClose}
-/>
+<PassphrasePrompt bind:this={passphrasePrompt} />
 
 {#if showAddSubkeyModal && addSubkeyTarget}
   <AddSubkeyModal

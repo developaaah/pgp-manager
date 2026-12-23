@@ -1,6 +1,7 @@
 <script>
   import { createEventDispatcher, onMount } from 'svelte'
   import { ConfirmSetup, DefaultConfigDir, OpenDirectoryDialog } from '../../wailsjs/go/main/App'
+  import { modalDialog } from '../lib/modalDialog.js'
 
   const dispatch = createEventDispatcher()
 
@@ -15,14 +16,14 @@
     try {
       defaultDir = await DefaultConfigDir()
       dir = defaultDir
-    } catch {}
+    } catch (e) { error = String(e) }
   })
 
   async function browse() {
     try {
       const chosen = await OpenDirectoryDialog()
       if (chosen) dir = chosen
-    } catch {}
+    } catch (e) { error = String(e) }
   }
 
   async function confirm() {
@@ -38,16 +39,8 @@
     }
   }
 
-  function dialogAction(node) {
-    node.showModal()
-    const onNativeClose = () => { if (!busy) node.showModal() }
-    node.addEventListener('close', onNativeClose)
-    return {
-      destroy() {
-        node.removeEventListener('close', onNativeClose)
-        if (node.open) node.close()
-      }
-    }
+  function keepOpen(node) {
+    if (!busy) node.showModal()
   }
 
   function handleKeydown(e) {
@@ -56,7 +49,7 @@
 </script>
 
 <dialog
-  use:dialogAction
+  use:modalDialog={keepOpen}
   on:keydown={handleKeydown}
   class="rounded-[12px] overflow-hidden
          bg-pgp-elevated border border-pgp-border

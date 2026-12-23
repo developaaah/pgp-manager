@@ -1,6 +1,7 @@
 <script>
   import { createEventDispatcher } from 'svelte'
   import { AddSubkey } from '../../wailsjs/go/main/App'
+  import { modalDialog } from '../lib/modalDialog.js'
 
   export let open = false
   export let keyInfo = null
@@ -44,23 +45,11 @@
     if (e.key === 'Escape') { e.preventDefault(); close() }
     if (e.key === 'Enter' && !e.isComposing && !adding && !success) handleAdd()
   }
-
-  function dialogAction(node) {
-    node.showModal()
-    const onNativeClose = () => close()
-    node.addEventListener('close', onNativeClose)
-    return {
-      destroy() {
-        node.removeEventListener('close', onNativeClose)
-        if (node.open) node.close()
-      }
-    }
-  }
 </script>
 
 {#if open && keyInfo}
 <dialog
-  use:dialogAction
+  use:modalDialog={close}
   on:keydown={handleKeydown}
   class="rounded-[12px] overflow-hidden
          bg-pgp-elevated border border-pgp-border

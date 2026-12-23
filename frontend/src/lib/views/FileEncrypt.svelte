@@ -1,9 +1,9 @@
 <script>
   import { onDestroy } from 'svelte'
-  import { ListKeys, EncryptFile, DecryptFile, OpenFileDialog, FindDecryptionKeyFromFile, GetCachedPassphrase, HasCachedPassphrase, CachePassphrase, OpenFolder } from '../../../wailsjs/go/main/App'
+  import { ListKeys, EncryptFile, DecryptFile, OpenFileDialog, FindDecryptionKeyFromFile, CachePassphrase, OpenFolder } from '../../../wailsjs/go/main/App'
   import { EventsOn } from '../../../wailsjs/runtime/runtime'
   import RecipientModal from '../../modals/RecipientModal.svelte'
-  import PassphraseModal from '../../modals/PassphraseModal.svelte'
+  import PassphrasePrompt from '../../modals/PassphrasePrompt.svelte'
   import { pendingEncryptFiles } from '../../stores.js'
 
   let state = 'idle'
@@ -14,9 +14,7 @@
 
   let selectedFingerprints = []
   let showRecipientModal = false
-  let showPassphraseModal = false
-  let passphraseKeyLabel = ''
-  let passphraseResolve = null
+  let passphrasePrompt
 
   $: filePath = filePaths.length === 1 ? filePaths[0] : ''
   $: fileName = filePaths.length === 1 ? baseName(filePaths[0]) : `${filePaths.length} files`
@@ -28,9 +26,8 @@
     requestEncrypt(paths)
   }
 
-  // A new encrypt request can arrive while the recipient picker is open or a
-  // batch is running (Windows Explorer starts one process per selected
-  // file). Merge or queue it — files must never be silently dropped.
+  // Requests can arrive while the picker is open or a batch is running; files must
+  // never be silently dropped.
   let queuedEncrypt = []
 
   function requestEncrypt(paths) {
@@ -119,20 +116,15 @@
           continue
         }
 
-        let pp
-        if (await HasCachedPassphrase(matchFp)) {
-          pp = await GetCachedPassphrase(matchFp)
-        } else {
-          pp = await askPassphrase(key.Email || key.PrimaryUID)
-          if (pp === null) break // cancelled — keep what already finished
-        }
+        const passphrase = await passphrasePrompt.askUnlessCached(matchFp, key.Email || key.PrimaryUID, 'Decrypt')
+        if (passphrase === null) break // cancelled — keep what already finished
 
-        const result = await DecryptFile(path, matchFp, pp)
+        const result = await DecryptFile(path, matchFp, passphrase)
         if (result.Error) {
           failures.push(`${baseName(path)}: ${result.Error}`)
           continue
         }
-        await CachePassphrase(matchFp, pp)
+        await CachePassphrase(matchFp, passphrase)
         outputs.push(result.OutputPath)
       }
       outputPaths = outputs
@@ -153,33 +145,13 @@
   }
 
   async function copyOutputPath() {
-    try { await navigator.clipboard.writeText(outputPaths.join('\n')) } catch {}
-  }
-
-  function askPassphrase(label) {
-    return new Promise(resolve => {
-      passphraseKeyLabel = label
-      passphraseResolve = resolve
-      showPassphraseModal = true
-    })
+    try { await navigator.clipboard.writeText(outputPaths.join('\n')) } catch (e) { console.error('Copying the output paths failed', e) }
   }
 
   function onRecipientsConfirm(e) {
     selectedFingerprints = e.detail.fingerprints
     showRecipientModal = false
     if (filePaths.length && selectedFingerprints.length) doEncrypt()
-  }
-
-  function onPassphraseConfirm(e) {
-    showPassphraseModal = false
-    passphraseResolve?.(e.detail.passphrase)
-    passphraseResolve = null
-  }
-
-  function onPassphraseClose() {
-    showPassphraseModal = false
-    passphraseResolve?.(null)
-    passphraseResolve = null
   }
 </script>
 
@@ -392,11 +364,4 @@
   bind:selectedFingerprints
   on:confirm={onRecipientsConfirm}
 />
-<PassphraseModal
-  bind:open={showPassphraseModal}
-  keyLabel={passphraseKeyLabel}
-  confirmLabel="Decrypt"
-  allowEmpty={true}
-  on:confirm={onPassphraseConfirm}
-  on:close={onPassphraseClose}
-/>
+<PassphrasePrompt bind:this={passphrasePrompt} />
